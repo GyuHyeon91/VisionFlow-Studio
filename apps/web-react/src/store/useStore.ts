@@ -11,6 +11,7 @@ import {
 import { executePipeline, type ExecutionHandle } from '@/pipeline/executor';
 import { NODE_KIND_META } from '@/pipeline/catalog';
 import type { AnalysisResult, AppConfig, NodeKind, ObjectMeasurement, Toast } from '@/types';
+import type { StreamEvent } from '@/hooks/useAnalysisStream';
 
 // 엔진/파이프라인 실행 핸들 (상태 외부에서 관리)
 let analysisHandle: ExecutionHandle | null = null;
@@ -36,6 +37,9 @@ interface AppState {
   dataVisibility: Record<string, boolean>;
   measurements: ObjectMeasurement[];
   detectionLatencyMs: number;
+  /** 실시간 카메라 분석 이벤트 (파이프라인 live_* 노드 출력) */
+  liveEvent: StreamEvent | null;
+  setLiveEvent: (event: StreamEvent | null) => void;
   /** 기능 안내 팝업 옵션 */
   guideEnabled: boolean;
   guideSeen: Record<string, boolean>;
@@ -143,6 +147,8 @@ export const useStore = create<AppState>((set, get) => ({
   dataVisibility: {},
   measurements: [],
   detectionLatencyMs: 0,
+  liveEvent: null,
+  setLiveEvent: (event) => set({ liveEvent: event }),
   guideEnabled: loadGuidePrefs().enabled,
   guideSeen: loadGuidePrefs().seen,
   guideOpen: false,

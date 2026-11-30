@@ -1,6 +1,9 @@
 # VisionFlow Studio 파이프라인 흐름도
 
-16개 노드 · 20개 연결 · 위상 정렬 기반 자동 레이아웃 (겹침 0건)
+21개 노드 · 28개 연결 · 위상 정렬 기반 자동 레이아웃 (겹침 0건)
+
+실시간 카메라(RTSP/웹캠) 경로: `live_camera → live_frames → live_detect → live_judge → live_push`
+→ 기존 `track`·`accidents`·`action`·`report` 노드와 연결되어 모든 기능 탭이 동일한 스트림 결과를 사용합니다.
 
 ## 전체 흐름
 
@@ -9,7 +12,7 @@ flowchart LR
     IN["📥 영상 입력<br/>source"] --> DEC["🎞️ 프레임 디코딩<br/>transform"]
     DEC --> PRE["⚙️ AI 전처리<br/>640px · 6fps"]
     PRE --> SIG["📊 영상 신호 추출<br/>밝기·모션·엣지"]
-    PRE --> DET["🔍 YOLO 객체 탐지<br/>사람·차량·지게차"]
+    PRE --> DET["🔍 YOLO 객체 탐지<br/>사람·차·트럭·버스"]
 
     SIG --> TRK["🎯 ByteTrack 추적<br/>ID 유지·이동 경로"]
     DET --> TRK
@@ -34,15 +37,24 @@ flowchart LR
     DESC --> RPT
     PERF --> RPT
 
+    LC["📷 실시간 카메라<br/>RTSP · 웹캠"] --> LF["📡 실시간 프레임 수신<br/>transform"]
+    LF --> LD["⚡ 실시간 객체 탐지·추적"]
+    LD --> LJ["🚨 실시간 사고·안전 판정"]
+    LJ --> LP["🔔 이벤트 푸시·클립<br/>WebSocket"]
+    LD --> TRK
+    LJ --> ACC
+    LJ --> ACT
+    LP --> RPT
+
     classDef source fill:#0e4a5a,stroke:#22d3ee,color:#e8f0ff;
     classDef transform fill:#3b2a6b,stroke:#a78bfa,color:#e8f0ff;
     classDef analysis fill:#14483a,stroke:#34d399,color:#e8f0ff;
     classDef output fill:#5a3418,stroke:#fb923c,color:#e8f0ff;
 
-    class IN source;
-    class DEC,PRE transform;
-    class SIG,DET,TRK,POSE,BEH,ACC,IND,SIT analysis;
-    class ACT,DESC,PERF,REV,RPT output;
+    class IN,LC source;
+    class DEC,PRE,LF transform;
+    class SIG,DET,TRK,POSE,BEH,ACC,IND,SIT,LD,LJ analysis;
+    class ACT,DESC,PERF,REV,RPT,LP output;
 ```
 
 ## 레이어 구분
@@ -53,6 +65,7 @@ flowchart LR
 | 탐지·추적 | 신호 추출, YOLO 탐지 → ByteTrack → 자세 | 객체 감지 + ID 유지 + 관절 분석 |
 | 사고·행동 분석 | 행동 인식, 시간 기반 사고 판단 → 산업현장 위험 → 상황 판단 | 룰+시간적 근거 기반 판정 |
 | 검토·출력 | 사고 검토, 조치·설명·성능 → 리포트 | 사용자 검증 후 결과 산출 |
+| 실시간 cam | 실시간 카메라 → 프레임 수신 → 탐지·추적 → 사고·안전 판정 → 이벤트 푸시 | RTSP/웹캠을 기존 분석 흐름에 연결 |
 
 ## 자동 레이아웃 규칙
 

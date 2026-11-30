@@ -376,7 +376,12 @@
       { "id": "description", "type": "output", "label": "영상 텍스트 설명", "enabled": true },
       { "id": "performance", "type": "output", "label": "성능 평가", "enabled": true },
       { "id": "review", "type": "output", "label": "사고 검토", "enabled": true },
-      { "id": "report", "type": "output", "label": "분석 리포트", "enabled": true }
+      { "id": "report", "type": "output", "label": "분석 리포트", "enabled": true },
+      { "id": "live_camera", "type": "source", "label": "실시간 카메라 (RTSP · 웹캠)", "enabled": true },
+      { "id": "live_frames", "type": "transform", "label": "실시간 프레임 수신", "enabled": true },
+      { "id": "live_detect", "type": "analysis", "label": "실시간 객체 탐지·추적", "enabled": true },
+      { "id": "live_judge", "type": "analysis", "label": "실시간 사고·안전 판정", "enabled": true },
+      { "id": "live_push", "type": "output", "label": "실시간 이벤트 푸시·클립", "enabled": true }
     ],
     "edges": [
       { "from": "ingest", "to": "decode" },
@@ -398,7 +403,15 @@
       { "from": "review", "to": "report" },
       { "from": "action", "to": "report" },
       { "from": "description", "to": "report" },
-      { "from": "performance", "to": "report" }
+      { "from": "performance", "to": "report" },
+      { "from": "live_camera", "to": "live_frames" },
+      { "from": "live_frames", "to": "live_detect" },
+      { "from": "live_detect", "to": "live_judge" },
+      { "from": "live_judge", "to": "live_push" },
+      { "from": "live_detect", "to": "track" },
+      { "from": "live_judge", "to": "accidents" },
+      { "from": "live_judge", "to": "action" },
+      { "from": "live_push", "to": "report" }
     ]
   },
   "alerts": {

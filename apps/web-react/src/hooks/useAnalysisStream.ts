@@ -3,6 +3,13 @@ import { backendBaseUrl } from '@/config';
 
 export interface StreamEvent {
   type: string;
+  detections?: Array<{
+    label: string;
+    labelKo?: string;
+    kind?: string;
+    confidence: number;
+    bbox: { x: number; y: number; w: number; h: number };
+  }>;
   predictions?: Array<{
     id: string;
     label: string;

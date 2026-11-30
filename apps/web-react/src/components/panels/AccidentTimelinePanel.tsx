@@ -24,6 +24,7 @@ export default function AccidentTimelinePanel() {
   const result = useStore((s) => s.result);
   const video = useStore((s) => s.video);
   const pushToast = useStore((s) => s.pushToast);
+  const liveEvent = useStore((s) => s.liveEvent);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const sensitivity = useStore((s) => s.config.accuracy.personDetectionSensitivity.value);
@@ -65,6 +66,32 @@ export default function AccidentTimelinePanel() {
             <MetricCard data={{ key: 'track', label: '추적 상태', value: liveBoxes.length, unit: 'ID 관리', accent: 'var(--success)' }} />
           </>
         ) : <NoData label="사고 요약" />}
+      </DataCard>
+
+      <DataCard
+        dataKey="accident-cam-stream"
+        title="실시간 카메라 사고 판정"
+        description="live_camera → live_frames → live_detect → live_judge → live_push 순서로 처리된 스트림 이벤트입니다."
+        icon={<Radio size={15} />}
+        right={<span className="chip mono">{liveEvent?.accidentEvents?.length ?? 0}건</span>}
+        bodyClassName="card-pad"
+      >
+        {liveEvent?.accidentEvents?.length ? (
+          <div className="list">
+            {liveEvent.accidentEvents.map((e, i) => (
+              <div className="list-row" key={i}>
+                <div className="row-icon" style={{ background: 'color-mix(in srgb, var(--danger) 14%, transparent)', color: 'var(--danger)' }}><AlertOctagon size={14} /></div>
+                <div className="row-main">
+                  <div className="row-title">{e.labelKo}</div>
+                  <div className="row-sub">{(e.evidence ?? []).join(' · ')}</div>
+                </div>
+                <span className={`badge badge-${e.severity === 'critical' ? 'critical' : 'warning'}`}>{Math.round(e.confidence * 100)}%</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-xs faint">실시간 스트림에서 수신된 사고 의심 이벤트가 없습니다. 스트림 · 예측 탭에서 카메라를 시작하세요.</div>
+        )}
       </DataCard>
 
       <DataCard

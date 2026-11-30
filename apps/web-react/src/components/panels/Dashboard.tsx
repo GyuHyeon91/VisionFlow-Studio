@@ -1,4 +1,4 @@
-import { Activity, ArrowRight, Gauge, GitBranch, Play, ScanFace, ShieldAlert, UploadCloud } from 'lucide-react';
+import { Activity, ArrowRight, Gauge, GitBranch, Play, Radio, ScanFace, ShieldAlert, UploadCloud } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 import MetricCard from '@/components/visualizations/MetricCard';
 import RadialGauge from '@/components/visualizations/RadialGauge';
@@ -19,6 +19,7 @@ export default function Dashboard() {
   const graph = useStore((s) => s.graph);
   const config = useStore((s) => s.config);
   const runAnalysis = useStore((s) => s.runAnalysis);
+  const liveEvent = useStore((s) => s.liveEvent);
   const setTab = useStore((s) => s.setTab);
   const running = useStore((s) => s.running);
   const video = useStore((s) => s.video);
@@ -43,6 +44,26 @@ export default function Dashboard() {
           <Play size={14} fill="currentColor" /> 분석 실행
         </button>
       </div>
+
+      <DataCard
+        dataKey="dash-live-cam"
+        title="실시간 카메라 스트림"
+        description="RTSP/웹캠 입력이 파이프라인의 live_camera 노드로 유입되어 탐지·판정·이벤트 푸시까지 연결됩니다."
+        icon={<Radio size={15} />}
+        right={<span className={`chip ${liveEvent ? 'accent' : ''}`}>{liveEvent ? '이벤트 수신' : '대기 중'}</span>}
+        bodyClassName="card-pad"
+      >
+        {liveEvent ? (
+          <div className="metric-row">
+            <div className="metric-cell"><span>감지 객체</span><b>{liveEvent.detections?.length ?? 0}</b></div>
+            <div className="metric-cell"><span>예측 궤적</span><b>{liveEvent.predictions?.length ?? 0}</b></div>
+            <div className="metric-cell"><span>안전 이벤트</span><b>{liveEvent.safetyEvents?.length ?? 0}</b></div>
+            <div className="metric-cell"><span>사고 의심</span><b>{liveEvent.accidentEvents?.length ?? 0}</b></div>
+          </div>
+        ) : (
+          <div className="text-xs faint">스트림 · 예측 탭에서 카메라를 시작하면 실시간 데이터가 여기에 표시됩니다.</div>
+        )}
+      </DataCard>
 
       <DataCard
         dataKey="dash-metrics"

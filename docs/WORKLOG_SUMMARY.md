@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~108단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~109단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1334,4 +1334,18 @@
 | `RemoteDetector.ts` | **[수정]** | 같은 클래스 차량 1대만 표시하던 제거 — 최대 10대·20박스 허용 |
 
 **검증**: 댄스 12초 구간 사고 910건 → **0건**, `/api/stream/mjpeg` 200 + JPEG 데이터 확인, 영상 파일 소스로 25프레임 처리 확인, 빌드 통과
+
+## 109단계 — 실시간 cam을 전체 파이프라인 구조에 통합
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `app.config.json` | **[수정]** | 파이프라인에 `live_camera`→`live_frames`→`live_detect`→`live_judge`→`live_push` 5개 노드와 8개 연결 추가 (총 21노드·28연결), 기존 `track`/`accidents`/`action`/`report`와 연결 |
+| `useStore.ts` | **[수정]** | `liveEvent`/`setLiveEvent` 전역 상태 추가 |
+| `App.tsx` | **[수정]** | `useAnalysisStream()`으로 WebSocket 이벤트를 전역 스토어에 연결 — 모든 탭이 동일 스트림 결과 사용 |
+| `Dashboard.tsx` | **[추가]** | 실시간 카메라 스트림 카드 — 감지 객체·예측 궤적·안전 이벤트·사고 의심 건수 |
+| `AccidentTimelinePanel.tsx` | **[추가]** | 실시간 cam 사고 판정 카드 — 스트림 이벤트 근거·신뢰도 표시 |
+| `useAnalysisStream.ts` | **[수정]** | `detections` 타입 추가 |
+| `featureGuides.ts` | **[수정]** | 파이프라인 안내에 live 노드 흐름 반영 |
+
+**검증**: 브라우저 파이프라인 21노드 렌더·겹침 0건, 대시보드/시간별 사고인식/스트림 탭 정상 렌더, 콘솔 오류 0건
 

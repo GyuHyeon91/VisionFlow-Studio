@@ -28,13 +28,13 @@ export const FEATURE_GUIDES: Record<WorkTab, FeatureGuide> = {
   pipeline: {
     title: '파이프라인 구조',
     subtitle: '16개 노드 · 20개 연결의 실시간 처리 흐름',
-    purpose: '영상 입력부터 리포트 생성까지의 처리 단계를 그래프로 표시합니다. 노드 생성·수정·삭제 시 자동으로 재배치되고 재분석됩니다.',
+    purpose: '영상 입력부터 리포트 생성까지의 처리 단계를 그래프로 표시합니다. RTSP·웹캠 입력(live_camera)도 정식 노드로 연결되어 실시간 탐지·판정·이벤트 푸시까지 이어집니다.',
     steps: [
       '노드를 클릭하면 우측 상세 패널에서 설명·입출력 건수·지연 시간을 확인합니다.',
+      'live_camera → live_frames → live_detect → live_judge → live_push 흐름으로 실시간 cam이 분석됩니다.',
       '노드 추가/연결 변경 시 위상 정렬 기반으로 깊이(열)가 다시 계산됩니다.',
-      '미니맵과 흐름 애니메이션으로 전체 구조를 파악합니다.',
     ],
-    keyData: ['노드 종류(source/transform/analysis/output)', '연결 관계', '실행 상태', '처리량'],
+    keyData: ['노드 종류(source/transform/analysis/output)', '실시간 cam 5개 노드', '연결 관계', '실행 상태', '처리량'],
     caution: '겹침 없는 자동 레이아웃을 사용하므로 노드를 직접 드래그해도 연결 변경 시 재배치됩니다.',
     relatedPaths: ['configs/app.config.json (pipeline.nodes/edges)', 'docs/PIPELINE_FLOW.md'],
   },

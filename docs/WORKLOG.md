@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~108단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~109단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1335,6 +1335,20 @@
 
 **검증**: 댄스 12초 구간 사고 910건 → **0건**, `/api/stream/mjpeg` 200 + JPEG 데이터 확인, 영상 파일 소스로 25프레임 처리 확인, 빌드 통과
 
+## 109단계 — 실시간 cam을 전체 파이프라인 구조에 통합
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `app.config.json` | **[수정]** | 파이프라인에 `live_camera`→`live_frames`→`live_detect`→`live_judge`→`live_push` 5개 노드와 8개 연결 추가 (총 21노드·28연결), 기존 `track`/`accidents`/`action`/`report`와 연결 |
+| `useStore.ts` | **[수정]** | `liveEvent`/`setLiveEvent` 전역 상태 추가 |
+| `App.tsx` | **[수정]** | `useAnalysisStream()`으로 WebSocket 이벤트를 전역 스토어에 연결 — 모든 탭이 동일 스트림 결과 사용 |
+| `Dashboard.tsx` | **[추가]** | 실시간 카메라 스트림 카드 — 감지 객체·예측 궤적·안전 이벤트·사고 의심 건수 |
+| `AccidentTimelinePanel.tsx` | **[추가]** | 실시간 cam 사고 판정 카드 — 스트림 이벤트 근거·신뢰도 표시 |
+| `useAnalysisStream.ts` | **[수정]** | `detections` 타입 추가 |
+| `featureGuides.ts` | **[수정]** | 파이프라인 안내에 live 노드 흐름 반영 |
+
+**검증**: 브라우저 파이프라인 21노드 렌더·겹침 0건, 대시보드/시간별 사고인식/스트림 탭 정상 렌더, 콘솔 오류 0건
+
 <!-- CODE_DETAILS_START -->
 
 ## 코드 상세 (파일명 클릭 시 전체 코드 펼침)
@@ -1761,7 +1775,12 @@
       { "id": "description", "type": "output", "label": "영상 텍스트 설명", "enabled": true },
       { "id": "performance", "type": "output", "label": "성능 평가", "enabled": true },
       { "id": "review", "type": "output", "label": "사고 검토", "enabled": true },
-      { "id": "report", "type": "output", "label": "분석 리포트", "enabled": true }
+      { "id": "report", "type": "output", "label": "분석 리포트", "enabled": true },
+      { "id": "live_camera", "type": "source", "label": "실시간 카메라 (RTSP · 웹캠)", "enabled": true },
+      { "id": "live_frames", "type": "transform", "label": "실시간 프레임 수신", "enabled": true },
+      { "id": "live_detect", "type": "analysis", "label": "실시간 객체 탐지·추적", "enabled": true },
+      { "id": "live_judge", "type": "analysis", "label": "실시간 사고·안전 판정", "enabled": true },
+      { "id": "live_push", "type": "output", "label": "실시간 이벤트 푸시·클립", "enabled": true }
     ],
     "edges": [
       { "from": "ingest", "to": "decode" },
@@ -1783,7 +1802,15 @@
       { "from": "review", "to": "report" },
       { "from": "action", "to": "report" },
       { "from": "description", "to": "report" },
-      { "from": "performance", "to": "report" }
+      { "from": "performance", "to": "report" },
+      { "from": "live_camera", "to": "live_frames" },
+      { "from": "live_frames", "to": "live_detect" },
+      { "from": "live_detect", "to": "live_judge" },
+      { "from": "live_judge", "to": "live_push" },
+      { "from": "live_detect", "to": "track" },
+      { "from": "live_judge", "to": "accidents" },
+      { "from": "live_judge", "to": "action" },
+      { "from": "live_push", "to": "report" }
     ]
   },
   "alerts": {
@@ -2340,7 +2367,10 @@ npm run ports:check
 ```text
 # VisionFlow Studio 파이프라인 흐름도
 
-16개 노드 · 20개 연결 · 위상 정렬 기반 자동 레이아웃 (겹침 0건)
+21개 노드 · 28개 연결 · 위상 정렬 기반 자동 레이아웃 (겹침 0건)
+
+실시간 카메라(RTSP/웹캠) 경로: `live_camera → live_frames → live_detect → live_judge → live_push`
+→ 기존 `track`·`accidents`·`action`·`report` 노드와 연결되어 모든 기능 탭이 동일한 스트림 결과를 사용합니다.
 
 ## 전체 흐름
 
@@ -2349,7 +2379,7 @@ flowchart LR
     IN["📥 영상 입력<br/>source"] --> DEC["🎞️ 프레임 디코딩<br/>transform"]
     DEC --> PRE["⚙️ AI 전처리<br/>640px · 6fps"]
     PRE --> SIG["📊 영상 신호 추출<br/>밝기·모션·엣지"]
-    PRE --> DET["🔍 YOLO 객체 탐지<br/>사람·차량·지게차"]
+    PRE --> DET["🔍 YOLO 객체 탐지<br/>사람·차·트럭·버스"]
 
     SIG --> TRK["🎯 ByteTrack 추적<br/>ID 유지·이동 경로"]
     DET --> TRK
@@ -2374,15 +2404,24 @@ flowchart LR
     DESC --> RPT
     PERF --> RPT
 
+    LC["📷 실시간 카메라<br/>RTSP · 웹캠"] --> LF["📡 실시간 프레임 수신<br/>transform"]
+    LF --> LD["⚡ 실시간 객체 탐지·추적"]
+    LD --> LJ["🚨 실시간 사고·안전 판정"]
+    LJ --> LP["🔔 이벤트 푸시·클립<br/>WebSocket"]
+    LD --> TRK
+    LJ --> ACC
+    LJ --> ACT
+    LP --> RPT
+
     classDef source fill:#0e4a5a,stroke:#22d3ee,color:#e8f0ff;
     classDef transform fill:#3b2a6b,stroke:#a78bfa,color:#e8f0ff;
     classDef analysis fill:#14483a,stroke:#34d399,color:#e8f0ff;
     classDef output fill:#5a3418,stroke:#fb923c,color:#e8f0ff;
 
-    class IN source;
-    class DEC,PRE transform;
-    class SIG,DET,TRK,POSE,BEH,ACC,IND,SIT analysis;
-    class ACT,DESC,PERF,REV,RPT output;
+    class IN,LC source;
+    class DEC,PRE,LF transform;
+    class SIG,DET,TRK,POSE,BEH,ACC,IND,SIT,LD,LJ analysis;
+    class ACT,DESC,PERF,REV,RPT,LP output;
 ```
 
 ## 레이어 구분
@@ -2393,6 +2432,7 @@ flowchart LR
 | 탐지·추적 | 신호 추출, YOLO 탐지 → ByteTrack → 자세 | 객체 감지 + ID 유지 + 관절 분석 |
 | 사고·행동 분석 | 행동 인식, 시간 기반 사고 판단 → 산업현장 위험 → 상황 판단 | 룰+시간적 근거 기반 판정 |
 | 검토·출력 | 사고 검토, 조치·설명·성능 → 리포트 | 사용자 검증 후 결과 산출 |
+| 실시간 cam | 실시간 카메라 → 프레임 수신 → 탐지·추적 → 사고·안전 판정 → 이벤트 푸시 | RTSP/웹캠을 기존 분석 흐름에 연결 |
 
 ## 자동 레이아웃 규칙
 
@@ -2666,6 +2706,7 @@ import DataCatalogPanel from '@/components/panels/DataCatalogPanel';
 import ControlPanel from '@/components/panels/ControlPanel';
 import ForensicsPanel from '@/components/panels/ForensicsPanel';
 import { useStore } from '@/store/useStore';
+import { useAnalysisStream } from '@/hooks/useAnalysisStream';
 import type { WorkTab } from '@/store/useStore';
 
 const TITLES: Record<WorkTab, { title: string; desc: string }> = {
@@ -2695,11 +2736,16 @@ export default function App() {
   const guideSeen = useStore((s) => s.guideSeen);
   const guideOpen = useStore((s) => s.guideOpen);
   const openGuide = useStore((s) => s.openGuide);
+  const setLiveEvent = useStore((s) => s.setLiveEvent);
+  const { event: liveEvent, connected: liveConnected } = useAnalysisStream();
 
   // 디자인 옵션을 실제 테마로 적용
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', design);
   }, [design]);
+
+  // 실시간 카메라 이벤트를 전역 상태에 연결 — 모든 기능 탭에서 동일한 스트림 결과를 사용
+  useEffect(() => { setLiveEvent(liveEvent); }, [liveEvent, setLiveEvent]);
 
   // 처음 방문하는 탭에서 기능 안내 자동 표시 (옵션으로 비활성화 가능)
   useEffect(() => {
@@ -3873,13 +3919,13 @@ export const FEATURE_GUIDES: Record<WorkTab, FeatureGuide> = {
   pipeline: {
     title: '파이프라인 구조',
     subtitle: '16개 노드 · 20개 연결의 실시간 처리 흐름',
-    purpose: '영상 입력부터 리포트 생성까지의 처리 단계를 그래프로 표시합니다. 노드 생성·수정·삭제 시 자동으로 재배치되고 재분석됩니다.',
+    purpose: '영상 입력부터 리포트 생성까지의 처리 단계를 그래프로 표시합니다. RTSP·웹캠 입력(live_camera)도 정식 노드로 연결되어 실시간 탐지·판정·이벤트 푸시까지 이어집니다.',
     steps: [
       '노드를 클릭하면 우측 상세 패널에서 설명·입출력 건수·지연 시간을 확인합니다.',
+      'live_camera → live_frames → live_detect → live_judge → live_push 흐름으로 실시간 cam이 분석됩니다.',
       '노드 추가/연결 변경 시 위상 정렬 기반으로 깊이(열)가 다시 계산됩니다.',
-      '미니맵과 흐름 애니메이션으로 전체 구조를 파악합니다.',
     ],
-    keyData: ['노드 종류(source/transform/analysis/output)', '연결 관계', '실행 상태', '처리량'],
+    keyData: ['노드 종류(source/transform/analysis/output)', '실시간 cam 5개 노드', '연결 관계', '실행 상태', '처리량'],
     caution: '겹침 없는 자동 레이아웃을 사용하므로 노드를 직접 드래그해도 연결 변경 시 재배치됩니다.',
     relatedPaths: ['configs/app.config.json (pipeline.nodes/edges)', 'docs/PIPELINE_FLOW.md'],
   },
@@ -4857,6 +4903,7 @@ import {
 import { executePipeline, type ExecutionHandle } from '@/pipeline/executor';
 import { NODE_KIND_META } from '@/pipeline/catalog';
 import type { AnalysisResult, AppConfig, NodeKind, ObjectMeasurement, Toast } from '@/types';
+import type { StreamEvent } from '@/hooks/useAnalysisStream';
 
 // 엔진/파이프라인 실행 핸들 (상태 외부에서 관리)
 let analysisHandle: ExecutionHandle | null = null;
@@ -4882,6 +4929,9 @@ interface AppState {
   dataVisibility: Record<string, boolean>;
   measurements: ObjectMeasurement[];
   detectionLatencyMs: number;
+  /** 실시간 카메라 분석 이벤트 (파이프라인 live_* 노드 출력) */
+  liveEvent: StreamEvent | null;
+  setLiveEvent: (event: StreamEvent | null) => void;
   /** 기능 안내 팝업 옵션 */
   guideEnabled: boolean;
   guideSeen: Record<string, boolean>;
@@ -4989,6 +5039,8 @@ export const useStore = create<AppState>((set, get) => ({
   dataVisibility: {},
   measurements: [],
   detectionLatencyMs: 0,
+  liveEvent: null,
+  setLiveEvent: (event) => set({ liveEvent: event }),
   guideEnabled: loadGuidePrefs().enabled,
   guideSeen: loadGuidePrefs().seen,
   guideOpen: false,
@@ -6680,6 +6732,13 @@ import { backendBaseUrl } from '@/config';
 
 export interface StreamEvent {
   type: string;
+  detections?: Array<{
+    label: string;
+    labelKo?: string;
+    kind?: string;
+    confidence: number;
+    bbox: { x: number; y: number; w: number; h: number };
+  }>;
   predictions?: Array<{
     id: string;
     label: string;
@@ -10216,7 +10275,7 @@ export default function VideoPlaybackPanel({ result }: Props) {
 <summary><code>apps/web-react/src/components/panels/Dashboard.tsx</code></summary>
 
 ```tsx
-import { Activity, ArrowRight, Gauge, GitBranch, Play, ScanFace, ShieldAlert, UploadCloud } from 'lucide-react';
+import { Activity, ArrowRight, Gauge, GitBranch, Play, Radio, ScanFace, ShieldAlert, UploadCloud } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 import MetricCard from '@/components/visualizations/MetricCard';
 import RadialGauge from '@/components/visualizations/RadialGauge';
@@ -10237,6 +10296,7 @@ export default function Dashboard() {
   const graph = useStore((s) => s.graph);
   const config = useStore((s) => s.config);
   const runAnalysis = useStore((s) => s.runAnalysis);
+  const liveEvent = useStore((s) => s.liveEvent);
   const setTab = useStore((s) => s.setTab);
   const running = useStore((s) => s.running);
   const video = useStore((s) => s.video);
@@ -10261,6 +10321,26 @@ export default function Dashboard() {
           <Play size={14} fill="currentColor" /> 분석 실행
         </button>
       </div>
+
+      <DataCard
+        dataKey="dash-live-cam"
+        title="실시간 카메라 스트림"
+        description="RTSP/웹캠 입력이 파이프라인의 live_camera 노드로 유입되어 탐지·판정·이벤트 푸시까지 연결됩니다."
+        icon={<Radio size={15} />}
+        right={<span className={`chip ${liveEvent ? 'accent' : ''}`}>{liveEvent ? '이벤트 수신' : '대기 중'}</span>}
+        bodyClassName="card-pad"
+      >
+        {liveEvent ? (
+          <div className="metric-row">
+            <div className="metric-cell"><span>감지 객체</span><b>{liveEvent.detections?.length ?? 0}</b></div>
+            <div className="metric-cell"><span>예측 궤적</span><b>{liveEvent.predictions?.length ?? 0}</b></div>
+            <div className="metric-cell"><span>안전 이벤트</span><b>{liveEvent.safetyEvents?.length ?? 0}</b></div>
+            <div className="metric-cell"><span>사고 의심</span><b>{liveEvent.accidentEvents?.length ?? 0}</b></div>
+          </div>
+        ) : (
+          <div className="text-xs faint">스트림 · 예측 탭에서 카메라를 시작하면 실시간 데이터가 여기에 표시됩니다.</div>
+        )}
+      </DataCard>
 
       <DataCard
         dataKey="dash-metrics"
@@ -11089,6 +11169,7 @@ export default function AccidentTimelinePanel() {
   const result = useStore((s) => s.result);
   const video = useStore((s) => s.video);
   const pushToast = useStore((s) => s.pushToast);
+  const liveEvent = useStore((s) => s.liveEvent);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const sensitivity = useStore((s) => s.config.accuracy.personDetectionSensitivity.value);
@@ -11130,6 +11211,32 @@ export default function AccidentTimelinePanel() {
             <MetricCard data={{ key: 'track', label: '추적 상태', value: liveBoxes.length, unit: 'ID 관리', accent: 'var(--success)' }} />
           </>
         ) : <NoData label="사고 요약" />}
+      </DataCard>
+
+      <DataCard
+        dataKey="accident-cam-stream"
+        title="실시간 카메라 사고 판정"
+        description="live_camera → live_frames → live_detect → live_judge → live_push 순서로 처리된 스트림 이벤트입니다."
+        icon={<Radio size={15} />}
+        right={<span className="chip mono">{liveEvent?.accidentEvents?.length ?? 0}건</span>}
+        bodyClassName="card-pad"
+      >
+        {liveEvent?.accidentEvents?.length ? (
+          <div className="list">
+            {liveEvent.accidentEvents.map((e, i) => (
+              <div className="list-row" key={i}>
+                <div className="row-icon" style={{ background: 'color-mix(in srgb, var(--danger) 14%, transparent)', color: 'var(--danger)' }}><AlertOctagon size={14} /></div>
+                <div className="row-main">
+                  <div className="row-title">{e.labelKo}</div>
+                  <div className="row-sub">{(e.evidence ?? []).join(' · ')}</div>
+                </div>
+                <span className={`badge badge-${e.severity === 'critical' ? 'critical' : 'warning'}`}>{Math.round(e.confidence * 100)}%</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-xs faint">실시간 스트림에서 수신된 사고 의심 이벤트가 없습니다. 스트림 · 예측 탭에서 카메라를 시작하세요.</div>
+        )}
       </DataCard>
 
       <DataCard

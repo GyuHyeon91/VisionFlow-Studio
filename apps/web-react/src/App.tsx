@@ -22,6 +22,7 @@ import DataCatalogPanel from '@/components/panels/DataCatalogPanel';
 import ControlPanel from '@/components/panels/ControlPanel';
 import ForensicsPanel from '@/components/panels/ForensicsPanel';
 import { useStore } from '@/store/useStore';
+import { useAnalysisStream } from '@/hooks/useAnalysisStream';
 import type { WorkTab } from '@/store/useStore';
 
 const TITLES: Record<WorkTab, { title: string; desc: string }> = {
@@ -51,11 +52,16 @@ export default function App() {
   const guideSeen = useStore((s) => s.guideSeen);
   const guideOpen = useStore((s) => s.guideOpen);
   const openGuide = useStore((s) => s.openGuide);
+  const setLiveEvent = useStore((s) => s.setLiveEvent);
+  const { event: liveEvent, connected: liveConnected } = useAnalysisStream();
 
   // 디자인 옵션을 실제 테마로 적용
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', design);
   }, [design]);
+
+  // 실시간 카메라 이벤트를 전역 상태에 연결 — 모든 기능 탭에서 동일한 스트림 결과를 사용
+  useEffect(() => { setLiveEvent(liveEvent); }, [liveEvent, setLiveEvent]);
 
   // 처음 방문하는 탭에서 기능 안내 자동 표시 (옵션으로 비활성화 가능)
   useEffect(() => {
