@@ -18,7 +18,7 @@ let pipelineHandle: ExecutionHandle | null = null;
 let autoTimer: ReturnType<typeof setTimeout> | null = null;
 let abortController: AbortController | null = null;
 
-export type WorkTab = 'dashboard' | 'pipeline' | 'analysis' | 'behavior' | 'actions' | 'accidents' | 'description' | 'measurement' | 'training' | 'labeling' | 'stream' | 'performance' | 'settings' | 'catalog';
+export type WorkTab = 'dashboard' | 'pipeline' | 'analysis' | 'behavior' | 'actions' | 'accidents' | 'description' | 'measurement' | 'training' | 'labeling' | 'stream' | 'performance' | 'settings' | 'catalog' | 'control' | 'forensics';
 
 interface AppState {
   config: AppConfig;
@@ -56,7 +56,7 @@ interface AppState {
   setAccuracy: (key: keyof AppConfig['accuracy'], value: boolean | number | string) => void;
   setMeasurement: (key: keyof AppConfig['measurement'], value: boolean | number | string) => void;
   setDetection: (key: keyof AppConfig['detection'], value: boolean | number | string) => void;
-  setConfigSection: (section: 'preprocessing' | 'broker' | 'prediction' | 'accidentAnalysis' | 'detection' | 'accuracy' | 'training' | 'safety' | 'streaming' | 'storage', key: string, value: unknown) => void;
+  setConfigSection: (section: 'preprocessing' | 'broker' | 'prediction' | 'accidentAnalysis' | 'detection' | 'accuracy' | 'training' | 'safety' | 'streaming' | 'storage' | 'alerts', key: string, value: unknown) => void;
   setAutoUpdate: (value: boolean) => void;
   setDebounce: (value: number) => void;
 

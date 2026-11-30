@@ -5,7 +5,7 @@ import { useStore, type WorkTab } from '@/store/useStore';
 const TAB_ORDER: WorkTab[] = [
   'dashboard', 'pipeline', 'analysis', 'behavior', 'actions', 'accidents',
   'description', 'measurement', 'training', 'labeling', 'stream', 'performance',
-  'settings', 'catalog',
+  'settings', 'catalog', 'control', 'forensics',
 ];
 
 /**

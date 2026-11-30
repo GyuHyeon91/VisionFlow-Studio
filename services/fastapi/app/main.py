@@ -439,6 +439,52 @@ async def report_false_positive(
         raise HTTPException(status_code=500, detail=f"feedback failed: {exc}")
 
 
+# 관제용 위험구역(ROI) 저장 — 웹에서 그린 폴리곤을 실제 파일로 보존한다.
+ZONES_FILE = Path(__file__).resolve().parents[2] / ".data" / "zones.json"
+
+
+class ZoneIn(BaseModel):
+    id: str | None = None
+    name: str
+    type: str = "danger"
+    camera: str = "main"
+    polygon: list[list[float]] = Field(default_factory=list)
+    enabled: bool = True
+
+
+def _load_zones() -> list[dict]:
+    if not ZONES_FILE.exists():
+        return []
+    try:
+        return json.loads(ZONES_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+@app.get("/api/zones")
+def get_zones():
+    return {"zones": _load_zones(), "path": str(ZONES_FILE)}
+
+
+@app.post("/api/zones")
+def save_zone(zone: ZoneIn):
+    zones = _load_zones()
+    item = zone.model_dump()
+    item["id"] = item.get("id") or f"zone-{len(zones) + 1}"
+    zones = [z for z in zones if z.get("id") != item["id"]]
+    zones.append(item)
+    ZONES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ZONES_FILE.write_text(json.dumps(zones, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"saved": item, "zones": zones}
+
+
+@app.delete("/api/zones/{zone_id}")
+def delete_zone(zone_id: str):
+    zones = [z for z in _load_zones() if z.get("id") != zone_id]
+    ZONES_FILE.write_text(json.dumps(zones, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"deleted": zone_id, "zones": zones}
+
+
 @app.get("/api/data-catalog")
 def get_data_catalog():
     return data_catalog.catalog()

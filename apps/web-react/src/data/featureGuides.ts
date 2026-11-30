@@ -181,6 +181,32 @@ export const FEATURE_GUIDES: Record<WorkTab, FeatureGuide> = {
     caution: '설정을 바꾸면 결과 캐시가 무효화되어 분석이 다시 실행됩니다.',
     relatedPaths: ['configs/app.config.json', 'configs/app.config.schema.json'],
   },
+  control: {
+    title: '멀티뷰 관제',
+    subtitle: '다중 영상·위험구역·리플레이·알림',
+    purpose: '여러 카메라 영상을 동시에 보고, 화면에 위험구역을 직접 그려 저장하며, 사고 시점으로 바로 이동해 결과를 출력합니다.',
+    steps: [
+      '카메라 타일에 영상 URL을 입력하면 실제 영상이 재생됩니다.',
+      'ROI 캔버스를 3회 이상 클릭해 위험구역을 만들고 서버에 저장합니다.',
+      '타임라인 마커를 누르면 해당 시점으로 이동하고, CSV/PDF 보고서를 출력합니다.',
+    ],
+    keyData: ['4개 영상 소스', '위험구역 폴리곤', '이벤트 마커', '웹훅 알림'],
+    caution: '보호구 판독은 helmet/vest/harness 학습 데이터가 준비된 뒤에만 실제 판정을 수행합니다. 학습 전에는 판정 대기로 표시됩니다.',
+    relatedPaths: ['services/.data/zones.json', 'GET/POST /api/zones'],
+  },
+  forensics: {
+    title: 'AI 영상 판별',
+    subtitle: '메타데이터·ELA 기반 생성 흔적 단서',
+    purpose: '이미지 또는 업로드 영상의 프레임을 분석해 C2PA·SynthID 문자열과 JPEG 재압축 오차(ELA)를 확인합니다.',
+    steps: [
+      '이미지를 선택하거나 "영상 프레임 캡처"를 누릅니다.',
+      '원본과 ELA 영상을 나란히 비교합니다.',
+      '메타데이터와 압축 오차 수치를 근거로 판단합니다.',
+    ],
+    keyData: ['C2PA 문자열', 'SynthID 식별자', 'ELA 평균 차이', '고오차 픽셀 비율'],
+    caution: '임의의 "AI 생성 확률"은 출력하지 않습니다. 문자열이 없어도 실제 영상임을 보장하지 않으며 최종 판단은 사람이 합니다.',
+    relatedPaths: ['브라우저 Canvas API', 'Blob/File 메타데이터'],
+  },
   catalog: {
     title: '데이터 카탈로그',
     subtitle: '웹에 구성된 데이터 종류와 저장 경로',

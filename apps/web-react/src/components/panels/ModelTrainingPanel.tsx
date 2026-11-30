@@ -12,7 +12,8 @@ import {
 const BASE_MODELS = ['yolov8n.pt', 'yolov8s.pt', 'yolov8m.pt'];
 
 /** COCO 사전학습 모델에는 없는 건설현장 장비 클래스 */
-const SITE_CLASSES = 'person, worker, helmet, forklift, truck, bus, excavator, crane, concrete_mixer, dump_truck, traffic_cone, barrier';
+const SITE_CLASSES = 'person, helmet, vest, harness, car, truck, bus';
+const PPE_CLASSES = 'person, helmet, vest, harness';
 
 export default function ModelTrainingPanel() {
   const video = useStore((s) => s.video);
@@ -215,6 +216,17 @@ export default function ModelTrainingPanel() {
               }}
             >
               현장 프리셋
+            </button>
+            <button
+              className="ghost-btn full"
+              style={{ fontSize: 10, padding: '6px 10px' }}
+              onClick={() => {
+                setClassesText(PPE_CLASSES);
+                setDatasetId('ppe');
+                pushToast('안전장구 프리셋을 적용했습니다. 라벨 수집 후 학습해야 실제 판정이 가능합니다.', 'info');
+              }}
+            >
+              안전장구 프리셋
             </button>
           </div>
           <div className="text-xs faint mt-2" style={{ lineHeight: 1.6 }}>

@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~104단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~105단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1281,4 +1281,19 @@
 | 문서 | **[수정]** | 시연영상 링크 문서에 3D 장면 구성 반영 |
 
 **검증**: 최종 MP4 144.00초(18장면), Video 1120×720@24fps, Audio AAC 22050Hz mono, 50.3MB. 3D 흐름·탐지·파이프라인 프레임 확인
+
+## 105단계 — 영상판독 요구사항 대응 (관제·ROI·리포트·알림·판별)
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `main.py` | **[추가]** | `GET/POST/DELETE /api/zones` — 웹에서 그린 위험구역 폴리곤을 `services/.data/zones.json`에 저장 |
+| `app.config.json` | **[추가]** | `safety.ppeClasses`(helmet/vest/harness, 학습 전 판정 대기), `alerts`(webhook·enabled·minSeverity) |
+| `ControlPanel.tsx` | **[신규]** | 멀티뷰 4분할, ROI 폴리곤 편집기, 이벤트 타임라인 퀵리플레이, CSV/PDF 보고서, 웹훅 테스트 |
+| `ForensicsPanel.tsx` | **[신규]** | C2PA/SynthID 문자열 검사 + JPEG ELA(재압축 오차) 분석, 영상 프레임 캡처 |
+| `ModelTrainingPanel.tsx` | **[수정]** | 안전장구 프리셋(person/helmet/vest/harness) 추가, 지게차 클래스 제거 |
+| `VideoDescriptionPanel.tsx` | **[수정]** | 캡션 키워드 검색 |
+| `SettingsPanel.tsx` | **[수정]** | 웹훅 URL·알림 활성화·최소 심각도 설정 |
+| `types/index.ts`, `useStore.ts` | **[수정]** | `alerts`/`ppeClasses` 타입, `control`/`forensics` 탭, 설정 섹션 확장 |
+
+**검증**: 빌드 통과, 16개 탭 렌더·콘솔 오류 0건, `/api/zones` POST/DELETE 200, 웹·API 200
 

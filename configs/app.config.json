@@ -309,6 +309,10 @@
       "max": 10,
       "description": "쓰러짐 후 정지 상태 유지 시간"
     },
+    "ppeClasses": {
+      "value": ["helmet", "vest", "harness"],
+      "description": "보호구 판독 대상 클래스. 실제 판정은 해당 클래스 학습 데이터가 있을 때만 수행 (학습 전에는 대기 상태로 표시)"
+    },
     "gatherCount": {
       "value": 3,
       "min": 2,
@@ -392,6 +396,11 @@
       { "from": "description", "to": "report" },
       { "from": "performance", "to": "report" }
     ]
+  },
+  "alerts": {
+    "enabled": { "value": false, "description": "위험 감지 시 외부 웹훅으로 알림 전송 (실제 HTTP 요청만 수행)" },
+    "webhookUrl": { "value": "", "description": "알림 수신 URL. 비어 있으면 전송하지 않음 (카카오·SMS·FCM 게이트웨이 주소 입력)" },
+    "minSeverity": { "value": "warning", "choices": ["info", "caution", "warning", "critical"], "description": "알림을 보낼 최소 심각도" }
   },
   "isolation": {
     "standalone": true,

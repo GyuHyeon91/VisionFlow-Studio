@@ -72,6 +72,7 @@ export default function SettingsPanel() {
   const resetPipeline = useStore((s) => s.resetPipeline);
   const guideEnabled = useStore((s) => s.guideEnabled);
   const setGuideEnabled = useStore((s) => s.setGuideEnabled);
+  const alerts = config.alerts;
 
   const o = config.options;
   const p = config.performance;
@@ -442,6 +443,31 @@ export default function SettingsPanel() {
           description="처음 방문하는 탭에서 기능 설명 팝업을 자동으로 표시합니다. 꺼도 상단 '안내' 버튼으로 열 수 있습니다."
           onChange={setGuideEnabled}
         />
+        <div className="divider" />
+        <div className="field">
+          <div className="field-label"><span>외부 알림 웹훅</span></div>
+          <input
+            className="field-input"
+            value={alerts?.webhookUrl?.value ?? ''}
+            placeholder="https://... (카카오·SMS·FCM 게이트웨이)"
+            onChange={(e) => setConfigSection('alerts', 'webhookUrl', e.target.value)}
+          />
+          <div className="text-xs faint" style={{ marginTop: 5 }}>{alerts?.webhookUrl?.description}</div>
+        </div>
+        <ToggleField
+          label="알림 전송 활성화"
+          value={alerts?.enabled?.value ?? false}
+          description="위험 감지 시 위 웹훅으로 실제 HTTP 요청을 보냅니다. URL이 없으면 전송하지 않습니다."
+          onChange={(v) => setConfigSection('alerts', 'enabled', v)}
+        />
+        <div className="field">
+          <div className="field-label"><span>최소 알림 심각도</span></div>
+          <Segmented<string>
+            value={alerts?.minSeverity?.value ?? 'warning'}
+            choices={['info', 'caution', 'warning', 'critical']}
+            onChange={(v) => setConfigSection('alerts', 'minSeverity', v)}
+          />
+        </div>
         <div className="divider" />
         <div className="text-xs faint" style={{ lineHeight: 1.7 }}>
           옵션을 변경하거나 파이프라인 노드를 생성·수정·삭제하면 그래프가 새 버전으로 재구성되고 분석이 자동으로 재실행됩니다.

@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~104단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~105단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1282,6 +1282,21 @@
 
 **검증**: 최종 MP4 144.00초(18장면), Video 1120×720@24fps, Audio AAC 22050Hz mono, 50.3MB. 3D 흐름·탐지·파이프라인 프레임 확인
 
+## 105단계 — 영상판독 요구사항 대응 (관제·ROI·리포트·알림·판별)
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `main.py` | **[추가]** | `GET/POST/DELETE /api/zones` — 웹에서 그린 위험구역 폴리곤을 `services/.data/zones.json`에 저장 |
+| `app.config.json` | **[추가]** | `safety.ppeClasses`(helmet/vest/harness, 학습 전 판정 대기), `alerts`(webhook·enabled·minSeverity) |
+| `ControlPanel.tsx` | **[신규]** | 멀티뷰 4분할, ROI 폴리곤 편집기, 이벤트 타임라인 퀵리플레이, CSV/PDF 보고서, 웹훅 테스트 |
+| `ForensicsPanel.tsx` | **[신규]** | C2PA/SynthID 문자열 검사 + JPEG ELA(재압축 오차) 분석, 영상 프레임 캡처 |
+| `ModelTrainingPanel.tsx` | **[수정]** | 안전장구 프리셋(person/helmet/vest/harness) 추가, 지게차 클래스 제거 |
+| `VideoDescriptionPanel.tsx` | **[수정]** | 캡션 키워드 검색 |
+| `SettingsPanel.tsx` | **[수정]** | 웹훅 URL·알림 활성화·최소 심각도 설정 |
+| `types/index.ts`, `useStore.ts` | **[수정]** | `alerts`/`ppeClasses` 타입, `control`/`forensics` 탭, 설정 섹션 확장 |
+
+**검증**: 빌드 통과, 16개 탭 렌더·콘솔 오류 0건, `/api/zones` POST/DELETE 200, 웹·API 200
+
 <!-- CODE_DETAILS_START -->
 
 ## 코드 상세 (파일명 클릭 시 전체 코드 펼침)
@@ -1641,6 +1656,10 @@
       "max": 10,
       "description": "쓰러짐 후 정지 상태 유지 시간"
     },
+    "ppeClasses": {
+      "value": ["helmet", "vest", "harness"],
+      "description": "보호구 판독 대상 클래스. 실제 판정은 해당 클래스 학습 데이터가 있을 때만 수행 (학습 전에는 대기 상태로 표시)"
+    },
     "gatherCount": {
       "value": 3,
       "min": 2,
@@ -1724,6 +1743,11 @@
       { "from": "description", "to": "report" },
       { "from": "performance", "to": "report" }
     ]
+  },
+  "alerts": {
+    "enabled": { "value": false, "description": "위험 감지 시 외부 웹훅으로 알림 전송 (실제 HTTP 요청만 수행)" },
+    "webhookUrl": { "value": "", "description": "알림 수신 URL. 비어 있으면 전송하지 않음 (카카오·SMS·FCM 게이트웨이 주소 입력)" },
+    "minSeverity": { "value": "warning", "choices": ["info", "caution", "warning", "critical"], "description": "알림을 보낼 최소 심각도" }
   },
   "isolation": {
     "standalone": true,
@@ -2597,6 +2621,8 @@ import StreamPredictionPanel from '@/components/panels/StreamPredictionPanel';
 import PerformancePanel from '@/components/panels/PerformancePanel';
 import SettingsPanel from '@/components/panels/SettingsPanel';
 import DataCatalogPanel from '@/components/panels/DataCatalogPanel';
+import ControlPanel from '@/components/panels/ControlPanel';
+import ForensicsPanel from '@/components/panels/ForensicsPanel';
 import { useStore } from '@/store/useStore';
 import type { WorkTab } from '@/store/useStore';
 
@@ -2615,6 +2641,8 @@ const TITLES: Record<WorkTab, { title: string; desc: string }> = {
   performance: { title: '기능별 성능평가', desc: '각 기능의 지연·처리량·정확도·리소스 사용량을 분석하고 개선 방향을 제안합니다.' },
   settings: { title: '옵션 · 성능 · 정확도', desc: '각 모듈을 독립적으로 선택하고 성능과 정확도를 세부 조절합니다.' },
   catalog: { title: '데이터 카탈로그', desc: '웹에 구성된 데이터 종류와 저장 경로, 연결 API를 한눈에 출력합니다.' },
+  control: { title: '멀티뷰 관제', desc: '다중 영상 감시, 위험구역 편집, 이벤트 리플레이, 보고서·알림을 제공합니다.' },
+  forensics: { title: 'AI 영상 판별', desc: '메타데이터와 ELA 분석으로 AI 생성·딥페이크 흔적의 단서를 제공합니다.' },
 };
 
 export default function App() {
@@ -2661,6 +2689,8 @@ export default function App() {
       case 'performance': return <PerformancePanel />;
       case 'settings': return <SettingsPanel />;
       case 'catalog': return <DataCatalogPanel />;
+      case 'control': return <ControlPanel />;
+      case 'forensics': return <ForensicsPanel />;
       case 'dashboard':
       default: return <Dashboard />;
     }
@@ -2789,7 +2819,13 @@ export interface AppConfig {
     fallRiskZones: { value: number[][][]; description: string };
     disappearanceSec: NumericOption;
     stillSec: NumericOption;
+    ppeClasses: { value: string[]; description: string };
     gatherCount: NumericOption;
+  };
+  alerts: {
+    enabled: BoolOption;
+    webhookUrl: { value: string; description: string };
+    minSeverity: EnumOption<'info' | 'caution' | 'warning' | 'critical'>;
   };
   prediction: {
     enabled: BoolOption;
@@ -3947,6 +3983,32 @@ export const FEATURE_GUIDES: Record<WorkTab, FeatureGuide> = {
     caution: '설정을 바꾸면 결과 캐시가 무효화되어 분석이 다시 실행됩니다.',
     relatedPaths: ['configs/app.config.json', 'configs/app.config.schema.json'],
   },
+  control: {
+    title: '멀티뷰 관제',
+    subtitle: '다중 영상·위험구역·리플레이·알림',
+    purpose: '여러 카메라 영상을 동시에 보고, 화면에 위험구역을 직접 그려 저장하며, 사고 시점으로 바로 이동해 결과를 출력합니다.',
+    steps: [
+      '카메라 타일에 영상 URL을 입력하면 실제 영상이 재생됩니다.',
+      'ROI 캔버스를 3회 이상 클릭해 위험구역을 만들고 서버에 저장합니다.',
+      '타임라인 마커를 누르면 해당 시점으로 이동하고, CSV/PDF 보고서를 출력합니다.',
+    ],
+    keyData: ['4개 영상 소스', '위험구역 폴리곤', '이벤트 마커', '웹훅 알림'],
+    caution: '보호구 판독은 helmet/vest/harness 학습 데이터가 준비된 뒤에만 실제 판정을 수행합니다. 학습 전에는 판정 대기로 표시됩니다.',
+    relatedPaths: ['services/.data/zones.json', 'GET/POST /api/zones'],
+  },
+  forensics: {
+    title: 'AI 영상 판별',
+    subtitle: '메타데이터·ELA 기반 생성 흔적 단서',
+    purpose: '이미지 또는 업로드 영상의 프레임을 분석해 C2PA·SynthID 문자열과 JPEG 재압축 오차(ELA)를 확인합니다.',
+    steps: [
+      '이미지를 선택하거나 "영상 프레임 캡처"를 누릅니다.',
+      '원본과 ELA 영상을 나란히 비교합니다.',
+      '메타데이터와 압축 오차 수치를 근거로 판단합니다.',
+    ],
+    keyData: ['C2PA 문자열', 'SynthID 식별자', 'ELA 평균 차이', '고오차 픽셀 비율'],
+    caution: '임의의 "AI 생성 확률"은 출력하지 않습니다. 문자열이 없어도 실제 영상임을 보장하지 않으며 최종 판단은 사람이 합니다.',
+    relatedPaths: ['브라우저 Canvas API', 'Blob/File 메타데이터'],
+  },
   catalog: {
     title: '데이터 카탈로그',
     subtitle: '웹에 구성된 데이터 종류와 저장 경로',
@@ -4759,7 +4821,7 @@ let pipelineHandle: ExecutionHandle | null = null;
 let autoTimer: ReturnType<typeof setTimeout> | null = null;
 let abortController: AbortController | null = null;
 
-export type WorkTab = 'dashboard' | 'pipeline' | 'analysis' | 'behavior' | 'actions' | 'accidents' | 'description' | 'measurement' | 'training' | 'labeling' | 'stream' | 'performance' | 'settings' | 'catalog';
+export type WorkTab = 'dashboard' | 'pipeline' | 'analysis' | 'behavior' | 'actions' | 'accidents' | 'description' | 'measurement' | 'training' | 'labeling' | 'stream' | 'performance' | 'settings' | 'catalog' | 'control' | 'forensics';
 
 interface AppState {
   config: AppConfig;
@@ -4797,7 +4859,7 @@ interface AppState {
   setAccuracy: (key: keyof AppConfig['accuracy'], value: boolean | number | string) => void;
   setMeasurement: (key: keyof AppConfig['measurement'], value: boolean | number | string) => void;
   setDetection: (key: keyof AppConfig['detection'], value: boolean | number | string) => void;
-  setConfigSection: (section: 'preprocessing' | 'broker' | 'prediction' | 'accidentAnalysis' | 'detection' | 'accuracy' | 'training' | 'safety' | 'streaming' | 'storage', key: string, value: unknown) => void;
+  setConfigSection: (section: 'preprocessing' | 'broker' | 'prediction' | 'accidentAnalysis' | 'detection' | 'accuracy' | 'training' | 'safety' | 'streaming' | 'storage' | 'alerts', key: string, value: unknown) => void;
   setAutoUpdate: (value: boolean) => void;
   setDebounce: (value: number) => void;
 
@@ -7808,6 +7870,29 @@ input[type='range']::-webkit-slider-thumb {
 .catalog-meta > div { display: flex; flex-direction: column; gap: 2px; }
 .catalog-meta b { color: var(--text); font-weight: 600; }
 .catalog-meta code { font: 10px var(--mono); color: var(--accent); word-break: break-all; }
+
+/* ---------- 멀티뷰 관제 / ROI / 포렌식 ---------- */
+.multiview-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.view-tile { padding: 8px; border-radius: 10px; background: color-mix(in srgb, var(--text-dim) 7%, transparent); border: 1px solid transparent; cursor: pointer; }
+.view-tile.active { border-color: var(--accent); }
+.view-head { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; margin-bottom: 6px; }
+.view-empty { height: 120px; display: grid; place-items: center; font-size: 11px; color: var(--text-dim); background: #050a14; border-radius: 6px; }
+.view-url { width: 100%; margin-top: 6px; padding: 5px 7px; font: 10px var(--mono); border-radius: 6px; border: 1px solid var(--panel-border); background: var(--panel); color: var(--text); }
+.roi-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr); gap: 14px; }
+.roi-side { display: flex; flex-direction: column; }
+.field-input { padding: 7px 9px; border-radius: 7px; border: 1px solid var(--panel-border); background: var(--panel); color: var(--text); font-size: 12px; }
+.roi-list { margin-top: 12px; display: flex; flex-direction: column; gap: 5px; max-height: 200px; overflow: auto; }
+.roi-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 7px; border-radius: 6px; background: color-mix(in srgb, var(--text-dim) 8%, transparent); font-size: 11px; }
+.timeline-bar { position: relative; height: 22px; border-radius: 8px; background: color-mix(in srgb, var(--text-dim) 16%, transparent); }
+.timeline-marker { position: absolute; top: 3px; width: 12px; height: 16px; border-radius: 4px; border: 2px solid var(--panel-strong); transform: translateX(-50%); padding: 0; }
+.forensics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.evidence-table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 11px; }
+.evidence-table td { padding: 5px 6px; border-bottom: 1px solid var(--panel-border); }
+.evidence-table td:last-child { text-align: right; font-family: var(--mono); color: var(--accent); }
+.forensics-images { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.forensics-images > div { display: flex; flex-direction: column; gap: 4px; }
+.forensics-images span { font-size: 10px; color: var(--text-dim); }
+.forensics-images img, .forensics-images canvas { width: 100%; border-radius: 6px; background: #050a14; }
 ```
 
 </details>
@@ -8002,7 +8087,7 @@ export default function Heatmap({ data, columns = 20, label }: Props) {
 <summary><code>apps/web-react/src/components/layout/Sidebar.tsx</code></summary>
 
 ```tsx
-import { Activity, BrainCircuit, Clock3, Database, FileText, Gauge, GitBranch, LayoutDashboard, Radio, Ruler, ScanFace, Settings2, ShieldAlert, Tags, Waypoints, Zap } from 'lucide-react';
+import { Activity, BrainCircuit, Clock3, Database, FileSearch, FileText, Gauge, GitBranch, LayoutDashboard, LayoutGrid, Radio, Ruler, ScanFace, Settings2, ShieldAlert, Tags, Waypoints, Zap } from 'lucide-react';
 import { useStore, type WorkTab } from '@/store/useStore';
 import appConfig from '@/config';
 
@@ -8021,6 +8106,8 @@ const NAV: Array<{ id: WorkTab; label: string; icon: typeof LayoutDashboard; bad
   { id: 'performance', label: '성능 평가', icon: Gauge },
   { id: 'settings', label: '옵션 / 설정', icon: Settings2 },
   { id: 'catalog', label: '데이터 카탈로그', icon: Database },
+  { id: 'control', label: '멀티뷰 관제', icon: LayoutGrid },
+  { id: 'forensics', label: 'AI 영상 판별', icon: FileSearch },
 ];
 
 export default function Sidebar() {
@@ -8198,7 +8285,7 @@ import { useStore, type WorkTab } from '@/store/useStore';
 const TAB_ORDER: WorkTab[] = [
   'dashboard', 'pipeline', 'analysis', 'behavior', 'actions', 'accidents',
   'description', 'measurement', 'training', 'labeling', 'stream', 'performance',
-  'settings', 'catalog',
+  'settings', 'catalog', 'control', 'forensics',
 ];
 
 /**
@@ -9012,7 +9099,8 @@ import {
 const BASE_MODELS = ['yolov8n.pt', 'yolov8s.pt', 'yolov8m.pt'];
 
 /** COCO 사전학습 모델에는 없는 건설현장 장비 클래스 */
-const SITE_CLASSES = 'person, worker, helmet, forklift, truck, bus, excavator, crane, concrete_mixer, dump_truck, traffic_cone, barrier';
+const SITE_CLASSES = 'person, helmet, vest, harness, car, truck, bus';
+const PPE_CLASSES = 'person, helmet, vest, harness';
 
 export default function ModelTrainingPanel() {
   const video = useStore((s) => s.video);
@@ -9215,6 +9303,17 @@ export default function ModelTrainingPanel() {
               }}
             >
               현장 프리셋
+            </button>
+            <button
+              className="ghost-btn full"
+              style={{ fontSize: 10, padding: '6px 10px' }}
+              onClick={() => {
+                setClassesText(PPE_CLASSES);
+                setDatasetId('ppe');
+                pushToast('안전장구 프리셋을 적용했습니다. 라벨 수집 후 학습해야 실제 판정이 가능합니다.', 'info');
+              }}
+            >
+              안전장구 프리셋
             </button>
           </div>
           <div className="text-xs faint mt-2" style={{ lineHeight: 1.6 }}>
@@ -11049,6 +11148,7 @@ export default function VideoDescriptionPanel() {
   const [current, setCurrent] = useState(0);
   const [showOverlay, setShowOverlay] = useState(true);
   const [muted, setMuted] = useState(true);
+  const [query, setQuery] = useState('');
   const threshold = useStore((s) => s.config.accuracy.confidenceThreshold.value);
   const liveBoxes = useLiveTracking(videoRef, !!video?.url, 0.7, threshold);
   const liveCount = liveBoxes.length;
@@ -11142,12 +11242,23 @@ export default function VideoDescriptionPanel() {
           title="시간대별 영상 설명"
           description="10초 단위로 영상 내용을 설명한 캡션입니다. 각 구간에서 감지된 사고·행동·인구 밀도가 반영됩니다."
           icon={<Sparkles size={15} />}
-          right={desc ? <span className="chip mono">{desc.sceneCount}개 구간</span> : undefined}
+          right={desc ? (
+            <>
+              <input
+                className="field-input"
+                style={{ width: 150 }}
+                placeholder="캡션 검색"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <span className="chip mono">{desc.sceneCount}개 구간</span>
+            </>
+          ) : undefined}
         >
           {desc ? (
             <div style={{ padding: '4px 20px 20px' }}>
               <div className="list">
-                {desc.captions.map((c) => (
+                {desc.captions.filter((c) => c.text.includes(query) || (c.tags ?? []).some((t) => t.includes(query))).map((c) => (
                   <button
                     className={`list-row caption-row caption-click ${activeCaption?.id === c.id ? 'active' : ''}`}
                     key={c.id}
@@ -11539,6 +11650,7 @@ export default function SettingsPanel() {
   const resetPipeline = useStore((s) => s.resetPipeline);
   const guideEnabled = useStore((s) => s.guideEnabled);
   const setGuideEnabled = useStore((s) => s.setGuideEnabled);
+  const alerts = config.alerts;
 
   const o = config.options;
   const p = config.performance;
@@ -11909,6 +12021,31 @@ export default function SettingsPanel() {
           description="처음 방문하는 탭에서 기능 설명 팝업을 자동으로 표시합니다. 꺼도 상단 '안내' 버튼으로 열 수 있습니다."
           onChange={setGuideEnabled}
         />
+        <div className="divider" />
+        <div className="field">
+          <div className="field-label"><span>외부 알림 웹훅</span></div>
+          <input
+            className="field-input"
+            value={alerts?.webhookUrl?.value ?? ''}
+            placeholder="https://... (카카오·SMS·FCM 게이트웨이)"
+            onChange={(e) => setConfigSection('alerts', 'webhookUrl', e.target.value)}
+          />
+          <div className="text-xs faint" style={{ marginTop: 5 }}>{alerts?.webhookUrl?.description}</div>
+        </div>
+        <ToggleField
+          label="알림 전송 활성화"
+          value={alerts?.enabled?.value ?? false}
+          description="위험 감지 시 위 웹훅으로 실제 HTTP 요청을 보냅니다. URL이 없으면 전송하지 않습니다."
+          onChange={(v) => setConfigSection('alerts', 'enabled', v)}
+        />
+        <div className="field">
+          <div className="field-label"><span>최소 알림 심각도</span></div>
+          <Segmented<string>
+            value={alerts?.minSeverity?.value ?? 'warning'}
+            choices={['info', 'caution', 'warning', 'critical']}
+            onChange={(v) => setConfigSection('alerts', 'minSeverity', v)}
+          />
+        </div>
         <div className="divider" />
         <div className="text-xs faint" style={{ lineHeight: 1.7 }}>
           옵션을 변경하거나 파이프라인 노드를 생성·수정·삭제하면 그래프가 새 버전으로 재구성되고 분석이 자동으로 재실행됩니다.
@@ -13136,6 +13273,52 @@ async def report_false_positive(
         return {"saved": True, "record": record}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"feedback failed: {exc}")
+
+
+# 관제용 위험구역(ROI) 저장 — 웹에서 그린 폴리곤을 실제 파일로 보존한다.
+ZONES_FILE = Path(__file__).resolve().parents[2] / ".data" / "zones.json"
+
+
+class ZoneIn(BaseModel):
+    id: str | None = None
+    name: str
+    type: str = "danger"
+    camera: str = "main"
+    polygon: list[list[float]] = Field(default_factory=list)
+    enabled: bool = True
+
+
+def _load_zones() -> list[dict]:
+    if not ZONES_FILE.exists():
+        return []
+    try:
+        return json.loads(ZONES_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+@app.get("/api/zones")
+def get_zones():
+    return {"zones": _load_zones(), "path": str(ZONES_FILE)}
+
+
+@app.post("/api/zones")
+def save_zone(zone: ZoneIn):
+    zones = _load_zones()
+    item = zone.model_dump()
+    item["id"] = item.get("id") or f"zone-{len(zones) + 1}"
+    zones = [z for z in zones if z.get("id") != item["id"]]
+    zones.append(item)
+    ZONES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ZONES_FILE.write_text(json.dumps(zones, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"saved": item, "zones": zones}
+
+
+@app.delete("/api/zones/{zone_id}")
+def delete_zone(zone_id: str):
+    zones = [z for z in _load_zones() if z.get("id") != zone_id]
+    ZONES_FILE.write_text(json.dumps(zones, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"deleted": zone_id, "zones": zones}
 
 
 @app.get("/api/data-catalog")

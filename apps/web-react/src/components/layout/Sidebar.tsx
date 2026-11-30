@@ -1,4 +1,4 @@
-import { Activity, BrainCircuit, Clock3, Database, FileText, Gauge, GitBranch, LayoutDashboard, Radio, Ruler, ScanFace, Settings2, ShieldAlert, Tags, Waypoints, Zap } from 'lucide-react';
+import { Activity, BrainCircuit, Clock3, Database, FileSearch, FileText, Gauge, GitBranch, LayoutDashboard, LayoutGrid, Radio, Ruler, ScanFace, Settings2, ShieldAlert, Tags, Waypoints, Zap } from 'lucide-react';
 import { useStore, type WorkTab } from '@/store/useStore';
 import appConfig from '@/config';
 
@@ -17,6 +17,8 @@ const NAV: Array<{ id: WorkTab; label: string; icon: typeof LayoutDashboard; bad
   { id: 'performance', label: '성능 평가', icon: Gauge },
   { id: 'settings', label: '옵션 / 설정', icon: Settings2 },
   { id: 'catalog', label: '데이터 카탈로그', icon: Database },
+  { id: 'control', label: '멀티뷰 관제', icon: LayoutGrid },
+  { id: 'forensics', label: 'AI 영상 판별', icon: FileSearch },
 ];
 
 export default function Sidebar() {

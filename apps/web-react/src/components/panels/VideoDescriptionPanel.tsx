@@ -23,6 +23,7 @@ export default function VideoDescriptionPanel() {
   const [current, setCurrent] = useState(0);
   const [showOverlay, setShowOverlay] = useState(true);
   const [muted, setMuted] = useState(true);
+  const [query, setQuery] = useState('');
   const threshold = useStore((s) => s.config.accuracy.confidenceThreshold.value);
   const liveBoxes = useLiveTracking(videoRef, !!video?.url, 0.7, threshold);
   const liveCount = liveBoxes.length;
@@ -116,12 +117,23 @@ export default function VideoDescriptionPanel() {
           title="시간대별 영상 설명"
           description="10초 단위로 영상 내용을 설명한 캡션입니다. 각 구간에서 감지된 사고·행동·인구 밀도가 반영됩니다."
           icon={<Sparkles size={15} />}
-          right={desc ? <span className="chip mono">{desc.sceneCount}개 구간</span> : undefined}
+          right={desc ? (
+            <>
+              <input
+                className="field-input"
+                style={{ width: 150 }}
+                placeholder="캡션 검색"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <span className="chip mono">{desc.sceneCount}개 구간</span>
+            </>
+          ) : undefined}
         >
           {desc ? (
             <div style={{ padding: '4px 20px 20px' }}>
               <div className="list">
-                {desc.captions.map((c) => (
+                {desc.captions.filter((c) => c.text.includes(query) || (c.tags ?? []).some((t) => t.includes(query))).map((c) => (
                   <button
                     className={`list-row caption-row caption-click ${activeCaption?.id === c.id ? 'active' : ''}`}
                     key={c.id}

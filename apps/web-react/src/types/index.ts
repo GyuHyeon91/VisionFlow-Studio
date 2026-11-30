@@ -92,7 +92,13 @@ export interface AppConfig {
     fallRiskZones: { value: number[][][]; description: string };
     disappearanceSec: NumericOption;
     stillSec: NumericOption;
+    ppeClasses: { value: string[]; description: string };
     gatherCount: NumericOption;
+  };
+  alerts: {
+    enabled: BoolOption;
+    webhookUrl: { value: string; description: string };
+    minSeverity: EnumOption<'info' | 'caution' | 'warning' | 'critical'>;
   };
   prediction: {
     enabled: BoolOption;

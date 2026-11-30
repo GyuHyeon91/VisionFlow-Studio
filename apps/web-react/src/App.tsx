@@ -19,6 +19,8 @@ import StreamPredictionPanel from '@/components/panels/StreamPredictionPanel';
 import PerformancePanel from '@/components/panels/PerformancePanel';
 import SettingsPanel from '@/components/panels/SettingsPanel';
 import DataCatalogPanel from '@/components/panels/DataCatalogPanel';
+import ControlPanel from '@/components/panels/ControlPanel';
+import ForensicsPanel from '@/components/panels/ForensicsPanel';
 import { useStore } from '@/store/useStore';
 import type { WorkTab } from '@/store/useStore';
 
@@ -37,6 +39,8 @@ const TITLES: Record<WorkTab, { title: string; desc: string }> = {
   performance: { title: '기능별 성능평가', desc: '각 기능의 지연·처리량·정확도·리소스 사용량을 분석하고 개선 방향을 제안합니다.' },
   settings: { title: '옵션 · 성능 · 정확도', desc: '각 모듈을 독립적으로 선택하고 성능과 정확도를 세부 조절합니다.' },
   catalog: { title: '데이터 카탈로그', desc: '웹에 구성된 데이터 종류와 저장 경로, 연결 API를 한눈에 출력합니다.' },
+  control: { title: '멀티뷰 관제', desc: '다중 영상 감시, 위험구역 편집, 이벤트 리플레이, 보고서·알림을 제공합니다.' },
+  forensics: { title: 'AI 영상 판별', desc: '메타데이터와 ELA 분석으로 AI 생성·딥페이크 흔적의 단서를 제공합니다.' },
 };
 
 export default function App() {
@@ -83,6 +87,8 @@ export default function App() {
       case 'performance': return <PerformancePanel />;
       case 'settings': return <SettingsPanel />;
       case 'catalog': return <DataCatalogPanel />;
+      case 'control': return <ControlPanel />;
+      case 'forensics': return <ForensicsPanel />;
       case 'dashboard':
       default: return <Dashboard />;
     }
