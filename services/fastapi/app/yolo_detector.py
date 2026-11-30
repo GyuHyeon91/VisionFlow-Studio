@@ -197,14 +197,16 @@ def detect_image(
 
 
 def _plausible_person(d: dict[str, Any]) -> bool:
-    """사람 형태(세로 직사각형·적정 크기·아래쪽 위치)만 통과시켜 기계/적재물 오탐을 막는다."""
+    """사람 형태(가늘고 긴 박스·적정 크기·바닥 근처 위치)만 통과시켜 기계/적재물 오탐을 막는다."""
     b = d.get("bbox") or {}
     w, h, y = float(b.get("w", 0)), float(b.get("h", 0)), float(b.get("y", 0))
+    bottom = y + h
     return (
-        h >= 18 and h <= 78
-        and w >= 4 and w <= 26
-        and h >= w * 1.15
-        and (y + h) >= 45
+        18 <= h <= 65
+        and 4 <= w <= 18
+        and h >= w * 1.6          # 사람은 가늘고 긴 형태
+        and 55 <= bottom <= 100   # 바닥 근처에 있어야 함 (선반·천장 오탐 제거)
+        and y <= 75
     )
 
 
@@ -290,13 +292,16 @@ def _boost_people(
                     return True
             return False
 
+        # 보강은 최소 0.5 이상만 사용하고 최대 3명으로 제한 (기계 오탐 다발 방지)
+        effective_min = max(float(min_conf), 0.5)
         people = [
             d for d in coco_dets
             if d.get("kind") == "person"
-            and d.get("confidence", 0) >= min_conf
+            and d.get("confidence", 0) >= effective_min
             and _plausible_person(d)
             and not overlaps_nonperson(d)
         ]
+        people = sorted(people, key=lambda d: d.get("confidence", 0), reverse=True)[:3]
         if not people:
             return results
         combined = list(results) + people

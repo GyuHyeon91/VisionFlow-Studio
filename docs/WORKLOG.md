@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~109단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~110단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1348,6 +1348,16 @@
 | `featureGuides.ts` | **[수정]** | 파이프라인 안내에 live 노드 흐름 반영 |
 
 **검증**: 브라우저 파이프라인 21노드 렌더·겹침 0건, 대시보드/시간별 사고인식/스트림 탭 정상 렌더, 콘솔 오류 0건
+
+## 110단계 — 고정 박스 제거·사람 오탐 재정비
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `remoteDetector.ts` | **[수정]** | 마지막 감지 후 0.8초 경과 시 박스·트랙·칼만 상태 초기화 (고정 박스 방지), 감지 실패 시 즉시 박스 제거, 숨김 탭에서도 샘플링 지속 |
+| `yolo_detector.py` | **[수정]** | 사람 형태 검증 강화(가늘고 긴 비율·바닥 근처), COCO 보강 최소 신뢰도 0.5·최대 3명 제한 |
+| remoteDetector | **[수정]** | 사람 표시 최소 신뢰도 0.45, 최대 면적 30% |
+
+**검증**: HTTP `/api/detect-frame`으로 창고 영상 9개 시점 확인 — 실제 사람 감지(0.6) 유지, 빌드 통과
 
 <!-- CODE_DETAILS_START -->
 
@@ -5749,6 +5759,14 @@ export class RemoteDetector {
    */
   getPredictedBoxes(now: number): LiveBox[] {
     if (!this.lastBoxes.length) return [];
+    // 마지막 감지가 오래되면 박스를 지운다 (네트워크 오류·디코딩 실패 시 고정 방지)
+    if (now - this.capturedAt > 0.8) {
+      this.lastBoxes = [];
+      this.tracks.clear();
+      this.kalman.clear();
+      this.onUpdate([]);
+      return [];
+    }
     const dt = this.kalman.size
       ? Math.max(0, Math.min(0.4, now - this.capturedAt))
       : 0;
@@ -5824,7 +5842,6 @@ export class RemoteDetector {
 
   private async sample() {
     if (this.stopped || this.busy || this.failed) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
     const video = this.video;
     if (video.readyState < 2 || video.videoWidth === 0) return;
     // 일시정지 상태에서는 같은 프레임을 반복 전송하지 않고 한 번만 분석
@@ -5912,9 +5929,9 @@ export class RemoteDetector {
         .filter((d) => {
           const area = (d.bbox.w * d.bbox.h) / 100; // 화면 면적 %
           if (isPerson(d)) {
-            // 사람: 낮은 신뢰도도 허용해 인원 누락 방지, 단 너무 작은 노이즈는 제거
-            return d.confidence >= Math.max(0.25, this.threshold - 0.15)
-              && area >= 0.15 && area <= 45;
+            // 사람: 최소 0.45 이상만 허용 (기계·선반 오탐 방지), 형태는 서버에서 검증됨
+            return d.confidence >= Math.max(0.45, this.threshold - 0.05)
+              && area >= 0.15 && area <= 30;
           }
           // 차량/중장비: 화면 22% 초과 박스는 배경 오탐(잔해·붕괴 현장)으로 제거
           return d.confidence >= this.threshold && area >= 0.5 && area <= 22;
@@ -5987,6 +6004,10 @@ export class RemoteDetector {
       this.onUpdate(this.getPredictedBoxes(video.currentTime));
     } catch {
       this.failed = true;
+      this.lastBoxes = [];
+      this.tracks.clear();
+      this.kalman.clear();
+      this.onUpdate([]);
       this.onError?.();
     } finally {
       this.busy = false;
@@ -14001,14 +14022,16 @@ def detect_image(
 
 
 def _plausible_person(d: dict[str, Any]) -> bool:
-    """사람 형태(세로 직사각형·적정 크기·아래쪽 위치)만 통과시켜 기계/적재물 오탐을 막는다."""
+    """사람 형태(가늘고 긴 박스·적정 크기·바닥 근처 위치)만 통과시켜 기계/적재물 오탐을 막는다."""
     b = d.get("bbox") or {}
     w, h, y = float(b.get("w", 0)), float(b.get("h", 0)), float(b.get("y", 0))
+    bottom = y + h
     return (
-        h >= 18 and h <= 78
-        and w >= 4 and w <= 26
-        and h >= w * 1.15
-        and (y + h) >= 45
+        18 <= h <= 65
+        and 4 <= w <= 18
+        and h >= w * 1.6          # 사람은 가늘고 긴 형태
+        and 55 <= bottom <= 100   # 바닥 근처에 있어야 함 (선반·천장 오탐 제거)
+        and y <= 75
     )
 
 
@@ -14094,13 +14117,16 @@ def _boost_people(
                     return True
             return False
 
+        # 보강은 최소 0.5 이상만 사용하고 최대 3명으로 제한 (기계 오탐 다발 방지)
+        effective_min = max(float(min_conf), 0.5)
         people = [
             d for d in coco_dets
             if d.get("kind") == "person"
-            and d.get("confidence", 0) >= min_conf
+            and d.get("confidence", 0) >= effective_min
             and _plausible_person(d)
             and not overlaps_nonperson(d)
         ]
+        people = sorted(people, key=lambda d: d.get("confidence", 0), reverse=True)[:3]
         if not people:
             return results
         combined = list(results) + people

@@ -85,6 +85,14 @@ export class RemoteDetector {
    */
   getPredictedBoxes(now: number): LiveBox[] {
     if (!this.lastBoxes.length) return [];
+    // 마지막 감지가 오래되면 박스를 지운다 (네트워크 오류·디코딩 실패 시 고정 방지)
+    if (now - this.capturedAt > 0.8) {
+      this.lastBoxes = [];
+      this.tracks.clear();
+      this.kalman.clear();
+      this.onUpdate([]);
+      return [];
+    }
     const dt = this.kalman.size
       ? Math.max(0, Math.min(0.4, now - this.capturedAt))
       : 0;
@@ -160,7 +168,6 @@ export class RemoteDetector {
 
   private async sample() {
     if (this.stopped || this.busy || this.failed) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
     const video = this.video;
     if (video.readyState < 2 || video.videoWidth === 0) return;
     // 일시정지 상태에서는 같은 프레임을 반복 전송하지 않고 한 번만 분석
@@ -248,9 +255,9 @@ export class RemoteDetector {
         .filter((d) => {
           const area = (d.bbox.w * d.bbox.h) / 100; // 화면 면적 %
           if (isPerson(d)) {
-            // 사람: 낮은 신뢰도도 허용해 인원 누락 방지, 단 너무 작은 노이즈는 제거
-            return d.confidence >= Math.max(0.25, this.threshold - 0.15)
-              && area >= 0.15 && area <= 45;
+            // 사람: 최소 0.45 이상만 허용 (기계·선반 오탐 방지), 형태는 서버에서 검증됨
+            return d.confidence >= Math.max(0.45, this.threshold - 0.05)
+              && area >= 0.15 && area <= 30;
           }
           // 차량/중장비: 화면 22% 초과 박스는 배경 오탐(잔해·붕괴 현장)으로 제거
           return d.confidence >= this.threshold && area >= 0.5 && area <= 22;
@@ -323,6 +330,10 @@ export class RemoteDetector {
       this.onUpdate(this.getPredictedBoxes(video.currentTime));
     } catch {
       this.failed = true;
+      this.lastBoxes = [];
+      this.tracks.clear();
+      this.kalman.clear();
+      this.onUpdate([]);
       this.onError?.();
     } finally {
       this.busy = false;
