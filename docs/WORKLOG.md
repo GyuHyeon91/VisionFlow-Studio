@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~106단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~107단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1310,6 +1310,17 @@
 | `openvino_detector.py` | **[수정]** | `runtime_info()`의 미정의 `_active` 오류 수정 |
 
 **측정**: 동일 프레임 HTTP `/api/detect-frame` 6회 — 웜업 후 **18~23ms/프레임**(기존 보강 640px 약 770ms), 검출 4건(사람 3·버스 1) 유지. 빌드 통과, `/api/runtime` 200
+
+## 107단계 — 다중 인원 누락 복원·사람 오탐 필터
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `yolo_detector.py` | **[수정]** | COCO 보강 조건을 `사람 < 2명`으로 복원 — 1명만 감지될 때 두 번째 사람 누락 문제 해결 |
+| `yolo_detector.py` | **[추가]** | `_plausible_person()` — 사람 박스의 종횡비·크기·화면 위치를 검증해 기계/적재물 오탐 제거. COCO 보강 시 비-사람 객체와 25% 이상 겹치는 사람 박스도 제거 |
+| `main.py` | **[수정]** | `/api/detect-frame` 결과에도 사람 형태 검증 적용 |
+| `ModelTrainingPanel.tsx` | **[추가]** | 중장비 프리셋(forklift/excavator/crane) — COCO에 없는 클래스는 직접 라벨 수집 후 학습 필요함을 안내 |
+
+**검증**: 실제 프레임 6회 호출 웜업 후 18~20ms, 검출 4건 유지. 지게차는 COCO에 클래스가 없어 `car/truck`으로 매핑되는 한계는 남아 있으며, 실제 인식은 `forklift` 라벨 데이터 학습 후 가능
 
 <!-- CODE_DETAILS_START -->
 
@@ -9130,6 +9141,7 @@ const BASE_MODELS = ['yolov8n.pt', 'yolov8s.pt', 'yolov8m.pt'];
 /** COCO 사전학습 모델에는 없는 건설현장 장비 클래스 */
 const SITE_CLASSES = 'person, helmet, vest, harness, car, truck, bus';
 const PPE_CLASSES = 'person, helmet, vest, harness';
+const HEAVY_CLASSES = 'person, forklift, excavator, crane, car, truck, bus';
 
 export default function ModelTrainingPanel() {
   const video = useStore((s) => s.video);
@@ -9343,6 +9355,17 @@ export default function ModelTrainingPanel() {
               }}
             >
               안전장구 프리셋
+            </button>
+            <button
+              className="ghost-btn full"
+              style={{ fontSize: 10, padding: '6px 10px' }}
+              onClick={() => {
+                setClassesText(HEAVY_CLASSES);
+                setDatasetId('heavy');
+                pushToast('중장비 프리셋 적용. COCO에는 지게차 클래스가 없어 직접 라벨 수집 후 학습해야 인식됩니다.', 'info');
+              }}
+            >
+              중장비 프리셋
             </button>
           </div>
           <div className="text-xs faint mt-2" style={{ lineHeight: 1.6 }}>
@@ -12987,8 +13010,9 @@ async def detect_frame(
         # 화면 대부분을 덮는 차량/중장비 박스는 배경 오탐(잔해·붕괴 장면)으로 제거
         filtered = [
             d for d in dets
-            if d.get("kind") == "person"
-            or (d.get("bbox", {}).get("w", 0) * d.get("bbox", {}).get("h", 0) / 100) <= 22
+            if (d.get("kind") == "person" and yolo_detector.is_plausible_person(d))
+            or (d.get("kind") != "person"
+                and (d.get("bbox", {}).get("w", 0) * d.get("bbox", {}).get("h", 0) / 100) <= 22)
         ]
         return {"detections": filtered}
     except Exception as exc:
@@ -13780,6 +13804,22 @@ def detect_image(
     return detections
 
 
+def _plausible_person(d: dict[str, Any]) -> bool:
+    """사람 형태(세로 직사각형·적정 크기·아래쪽 위치)만 통과시켜 기계/적재물 오탐을 막는다."""
+    b = d.get("bbox") or {}
+    w, h, y = float(b.get("w", 0)), float(b.get("h", 0)), float(b.get("y", 0))
+    return (
+        h >= 18 and h <= 78
+        and w >= 4 and w <= 26
+        and h >= w * 1.15
+        and (y + h) >= 45
+    )
+
+
+def is_plausible_person(d: dict[str, Any]) -> bool:
+    return _plausible_person(d)
+
+
 def _boost_people(
     image: np.ndarray,
     results: list[dict[str, Any]],
@@ -13802,16 +13842,35 @@ def _boost_people(
     if not coco_path.exists():
         return results
     try:
-        # 커스텀 모델이 사람을 1명이라도 봤으면 보강 생략 (오탐·지연 동시 감소)
+        # 커스텀 모델이 사람을 2명 미만으로 봤으면 COCO 경량 모델로 보강.
+        # (1명만 보고 끝내면 화면에 보이는 두 번째 사람이 누락됨)
         people_seen = sum(1 for d in results if d.get("kind") == "person")
-        if people_seen >= 1:
+        if people_seen >= 2:
             return results
         coco_dets = onnx_detector.detect(
             image, threshold, imgsz=min(320, int(imgsz)), model_path=str(coco_path), nms=nms
         )
+        # 비-사람 객체와 크게 겹치는 사람 박스는 기계/적재물 오탐으로 제거
+        def overlaps_nonperson(p: dict[str, Any]) -> bool:
+            pb = p["bbox"]
+            px, py, pw, ph = pb["x"], pb["y"], pb["w"], pb["h"]
+            for other in results:
+                if other.get("kind") == "person":
+                    continue
+                ob = other.get("bbox") or {}
+                ox, oy = ob.get("x", 0), ob.get("y", 0)
+                ix = max(0, min(px + pw, ox + ob.get("w", 0)) - max(px, ox))
+                iy = max(0, min(py + ph, oy + ob.get("h", 0)) - max(py, oy))
+                if ix * iy >= 0.25 * pw * ph:
+                    return True
+            return False
+
         people = [
             d for d in coco_dets
-            if d.get("kind") == "person" and d.get("confidence", 0) >= min_conf
+            if d.get("kind") == "person"
+            and d.get("confidence", 0) >= min_conf
+            and _plausible_person(d)
+            and not overlaps_nonperson(d)
         ]
         if not people:
             return results

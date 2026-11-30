@@ -196,6 +196,22 @@ def detect_image(
     return detections
 
 
+def _plausible_person(d: dict[str, Any]) -> bool:
+    """사람 형태(세로 직사각형·적정 크기·아래쪽 위치)만 통과시켜 기계/적재물 오탐을 막는다."""
+    b = d.get("bbox") or {}
+    w, h, y = float(b.get("w", 0)), float(b.get("h", 0)), float(b.get("y", 0))
+    return (
+        h >= 18 and h <= 78
+        and w >= 4 and w <= 26
+        and h >= w * 1.15
+        and (y + h) >= 45
+    )
+
+
+def is_plausible_person(d: dict[str, Any]) -> bool:
+    return _plausible_person(d)
+
+
 def _boost_people(
     image: np.ndarray,
     results: list[dict[str, Any]],
@@ -218,16 +234,35 @@ def _boost_people(
     if not coco_path.exists():
         return results
     try:
-        # 커스텀 모델이 사람을 1명이라도 봤으면 보강 생략 (오탐·지연 동시 감소)
+        # 커스텀 모델이 사람을 2명 미만으로 봤으면 COCO 경량 모델로 보강.
+        # (1명만 보고 끝내면 화면에 보이는 두 번째 사람이 누락됨)
         people_seen = sum(1 for d in results if d.get("kind") == "person")
-        if people_seen >= 1:
+        if people_seen >= 2:
             return results
         coco_dets = onnx_detector.detect(
             image, threshold, imgsz=min(320, int(imgsz)), model_path=str(coco_path), nms=nms
         )
+        # 비-사람 객체와 크게 겹치는 사람 박스는 기계/적재물 오탐으로 제거
+        def overlaps_nonperson(p: dict[str, Any]) -> bool:
+            pb = p["bbox"]
+            px, py, pw, ph = pb["x"], pb["y"], pb["w"], pb["h"]
+            for other in results:
+                if other.get("kind") == "person":
+                    continue
+                ob = other.get("bbox") or {}
+                ox, oy = ob.get("x", 0), ob.get("y", 0)
+                ix = max(0, min(px + pw, ox + ob.get("w", 0)) - max(px, ox))
+                iy = max(0, min(py + ph, oy + ob.get("h", 0)) - max(py, oy))
+                if ix * iy >= 0.25 * pw * ph:
+                    return True
+            return False
+
         people = [
             d for d in coco_dets
-            if d.get("kind") == "person" and d.get("confidence", 0) >= min_conf
+            if d.get("kind") == "person"
+            and d.get("confidence", 0) >= min_conf
+            and _plausible_person(d)
+            and not overlaps_nonperson(d)
         ]
         if not people:
             return results

@@ -122,8 +122,9 @@ async def detect_frame(
         # 화면 대부분을 덮는 차량/중장비 박스는 배경 오탐(잔해·붕괴 장면)으로 제거
         filtered = [
             d for d in dets
-            if d.get("kind") == "person"
-            or (d.get("bbox", {}).get("w", 0) * d.get("bbox", {}).get("h", 0) / 100) <= 22
+            if (d.get("kind") == "person" and yolo_detector.is_plausible_person(d))
+            or (d.get("kind") != "person"
+                and (d.get("bbox", {}).get("w", 0) * d.get("bbox", {}).get("h", 0) / 100) <= 22)
         ]
         return {"detections": filtered}
     except Exception as exc:

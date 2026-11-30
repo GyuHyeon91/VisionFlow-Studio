@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~106단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~107단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1310,4 +1310,15 @@
 | `openvino_detector.py` | **[수정]** | `runtime_info()`의 미정의 `_active` 오류 수정 |
 
 **측정**: 동일 프레임 HTTP `/api/detect-frame` 6회 — 웜업 후 **18~23ms/프레임**(기존 보강 640px 약 770ms), 검출 4건(사람 3·버스 1) 유지. 빌드 통과, `/api/runtime` 200
+
+## 107단계 — 다중 인원 누락 복원·사람 오탐 필터
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `yolo_detector.py` | **[수정]** | COCO 보강 조건을 `사람 < 2명`으로 복원 — 1명만 감지될 때 두 번째 사람 누락 문제 해결 |
+| `yolo_detector.py` | **[추가]** | `_plausible_person()` — 사람 박스의 종횡비·크기·화면 위치를 검증해 기계/적재물 오탐 제거. COCO 보강 시 비-사람 객체와 25% 이상 겹치는 사람 박스도 제거 |
+| `main.py` | **[수정]** | `/api/detect-frame` 결과에도 사람 형태 검증 적용 |
+| `ModelTrainingPanel.tsx` | **[추가]** | 중장비 프리셋(forklift/excavator/crane) — COCO에 없는 클래스는 직접 라벨 수집 후 학습 필요함을 안내 |
+
+**검증**: 실제 프레임 6회 호출 웜업 후 18~20ms, 검출 4건 유지. 지게차는 COCO에 클래스가 없어 `car/truck`으로 매핑되는 한계는 남아 있으며, 실제 인식은 `forklift` 라벨 데이터 학습 후 가능
 
