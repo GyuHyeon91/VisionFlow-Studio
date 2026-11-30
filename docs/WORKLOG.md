@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~113단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~114단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1502,10 +1502,10 @@
   },
   "accuracy": {
     "confidenceThreshold": {
-      "value": 0.32,
+      "value": 0.45,
       "min": 0.1,
       "max": 0.99,
-      "description": "감지 신뢰도 최소 임계값. 0.30~0.35 권장 (누락 감소, 오탐은 후처리로 억제)"
+      "description": "감지 신뢰도 최소 임계값. 기본 0.45 — 바닥·그림자 오탐 억제. 누락이 많으면 0.35까지 낮출 수 있음"
     },
     "personDetectionSensitivity": {
       "value": 0.7,
@@ -1535,10 +1535,10 @@
   },
   "preprocessing": {
     "nmsIoU": {
-      "value": 0.55,
+      "value": 0.45,
       "min": 0.1,
       "max": 0.9,
-      "description": "중복 Box 제거용 NMS IoU 임계값. 0.5~0.6 권장"
+      "description": "중복 Box 제거용 NMS IoU 임계값. 기본 0.45 — 트럭 캡처럼 겹치는 박스를 하나로 합침"
     },
     "gamma": {
       "value": 1.0,
@@ -1600,6 +1600,10 @@
       "value": "all",
       "choices": ["all", "person_vehicle", "person_only"],
       "description": "추적 표시 클래스. all=전체, person_vehicle=사람/차량, person_only=사람만 (지게차 오탐 완전 차단)"
+    },
+    "personPoseVerify": {
+      "value": true,
+      "description": "사람 감지 결과를 YOLO Pose 관절로 검증. 관절이 없는 바닥·그림자·기계 오탐을 제거하고 낙상 행동도 함께 판정"
     },
     "personBoost": {
       "value": false,
@@ -2043,6 +2047,7 @@ const files = [
   'docs/ISOLATION.md',
   'docs/PIPELINE_FLOW.md',
   'docs/DATA_CATALOG.md',
+  'docs/WEB_STRUCTURE.md',
   'apps/web-react/package.json',
   'apps/web-react/vite.config.ts',
   'apps/web-react/tsconfig.json',
@@ -2569,6 +2574,134 @@ flowchart LR
 </details>
 
 <details>
+<summary><code>docs/WEB_STRUCTURE.md</code></summary>
+
+```text
+# VisionFlow Studio 웹 구조
+
+작성일: 2026-11-30 · 기준: `apps/web-react/src`
+
+## 1. 전체 구조
+
+```
+App.tsx
+├─ Sidebar              워크스페이스 16개 탭 + 시스템 상태
+├─ Topbar               영상 업로드 / 분석 실행 / 중지 / 테마 / 엔진 표시
+├─ main.workspace
+│  ├─ page-head         탭 제목·설명 + 기능 안내 버튼
+│  └─ tab-content       선택된 탭의 패널 렌더
+├─ ToastHost            알림 토스트
+└─ FeatureGuideModal    탭별 안내 팝업(옵션, 로컬 저장소 영속화)
+```
+
+- 전역 상태: `store/useStore.ts` (Zustand)
+- 실시간 이벤트: `hooks/useAnalysisStream.ts` → WebSocket `/ws/analysis` → `liveEvent`
+- 설정 단일 진실 공급원: `configs/app.config.json`
+- 백엔드 주소: `config/index.ts` `backendBaseUrl()` → `http://127.0.0.1:53720`
+
+## 2. 탭 구성 (16개)
+
+| 탭 | 패널 | 주요 데이터 |
+|---|---|---|
+| 대시보드 | `Dashboard.tsx` | 실시간 cam 카드, 핵심 지표, 파이프라인 상태, 분석 품질, 성능평가 요약 |
+| 파이프라인 | `PipelineCanvas.tsx` + `NodeInspector.tsx` | 21노드·28연결, 레이어/미니맵/툴팁/흐름 애니메이션, 겹침 0 |
+| 영상 데이터 분석 | `AnalysisPanel.tsx` | 시계열(혼잡도·신뢰도·움직임), 히트맵, 게이지 |
+| 인물 행동 감지 | `BehaviorPanel.tsx` | BBox/트랙 ID/신뢰도, 행동 이벤트 필터 |
+| 상황별 조치 | `ActionsPanel.tsx` | 상황별 대응 절차·담당자·예상 시간 |
+| 시간별 사고 인식 | `AccidentTimelinePanel.tsx` | 사고 이벤트, 실시간 cam 사고 판정 카드, 퀵 리플레이 |
+| 영상 텍스트 설명 | `VideoDescriptionPanel.tsx` | 캡션 오버레이 플레이어, 캡션 검색, 하이라이트 |
+| 사물 측정 | `ObjectMeasurementPanel.tsx` | 상대 크기·기준물 보정·깊이 추정(오프라인 폴백 포함) |
+| 모델 학습 | `ModelTrainingPanel.tsx` | 클래스 프리셋(현장/안전장구/중장비), 데이터셋·재학습 |
+| 클립 라벨링 | `ClipLabelingPanel.tsx` | 위험 클립 프레임 BBox 수정 |
+| 스트림 · 예측 | `StreamPredictionPanel.tsx` | RTSP/웹캠 시작·중지, 연결 확인, MJPEG 미리보기, 예측 궤적 |
+| 성능 평가 | `PerformancePanel.tsx` | 실제 측정 지연·처리량·정확도(measured) |
+| 옵션 / 설정 | `SettingsPanel.tsx` | 모듈 옵션, 신뢰도/NMS, 실시간 추론, 웹훅 알림 |
+| 데이터 카탈로그 | `DataCatalogPanel.tsx` | 데이터 종류·경로·생성 주체·API, 외부 데이터셋 8종 |
+| 멀티뷰 관제 | `ControlPanel.tsx` | 4분할 영상, ROI 폴리곤 편집기, 리포트 CSV/PDF, 웹훅 테스트 |
+| AI 영상 판별 | `ForensicsPanel.tsx` | C2PA/SynthID 문자열, ELA 재압축 오차 분석 |
+
+## 3. 데이터 출력 공통 규칙
+
+- 모든 데이터 영역은 `components/panels/DataCard.tsx`를 사용
+  - 항상 `description` 문구 출력 (무엇을 보여주는 데이터인지)
+  - 눈 아이콘으로 영역별 숨김/표시
+  - 데이터 없음은 `NoData` 안내 (가짜 데이터로 채우지 않음)
+- 사고/신뢰도/성능은 실제 분석 결과만 표시 (목업 폴백 제거)
+
+## 4. 파이프라인 구조 (21노드 · 28연결)
+
+```
+영상 입력 → 프레임 디코딩 → AI 전처리(640·6fps)
+  ├→ 신호 추출 ──────────────┐
+  └→ YOLO 탐지 → ByteTrack → 자세 → 행동 ─┤
+                                          ├→ 시간 기반 사고 판단 → 산업현장 위험 → 상황 판단
+실시간 카메라 → 프레임 수신 → 실시간 탐지·추적 ─┘                     ├→ 조치 권고
+                                  └→ 실시간 사고 판정 → 이벤트 푸시 ──┼→ 영상 텍스트 설명
+                                                                     ├→ 성능 평가
+사고 검토 → 분석 리포트 ← 조치/설명/성능/이벤트 푸시 ←───────────────┘
+```
+
+실시간 경로는 `/ws/analysis`로 모든 탭에 동일 이벤트를 전달하며,
+`liveEvent` 상태를 통해 대시보드·시간별 사고인식 탭에 함께 표시됩니다.
+
+## 5. 분석 엔진 계층
+
+```
+engine/factory.ts      분석 엔진 선택 (mock / real / hybrid)
+engine/realEngine.ts   FastAPI 응답 → AnalysisResult 정규화
+engine/hybridEngine.ts 실제 우선, 실패 시 빈 결과(가짜 사고 없음)
+engine/mockEngine.ts   브라우저 신호 분석, 목업 사고 제거
+analysis/remoteDetector.ts   서버 프레임 감지 + 칼만 예측 + ROI 차단
+analysis/industrialSafety.ts 작업자·중장비 위험 판정
+hooks/useLiveTracking.ts     실시간 추적 수명주기
+hooks/useLiveAccidents.ts    실시간 사고 이벤트
+```
+
+## 6. 백엔드 API (FastAPI :53720)
+
+| 그룹 | 엔드포인트 |
+|---|---|
+| 기본 | `/api/health`, `/api/config`, `/api/runtime` |
+| 분석 | `/api/analyze`, `/api/analyze-video`, `/api/detect-frame`, `/api/measure-frame` |
+| 실시간 | `/ws/analysis`, `/api/stream/start`, `/api/stream/stop`, `/api/stream/status`, `/api/stream/mjpeg` |
+| 학습 | `/api/dataset/*`, `/api/train/*`, `/api/auto-retrain/*`, `/api/active-learning` |
+| 결과 | `/api/events`, `/api/metrics`, `/api/evaluation`, `/api/clips/*`, `/api/feedback/*` |
+| 관제 | `/api/zones`, `/api/ppe/status`, `/api/rtsp/check`, `/api/hazard/frame` |
+| 카탈로그 | `/api/data-catalog`, `/api/external-datasets` |
+
+## 7. 폴더 구조
+
+```
+visionflow-studio/
+├─ configs/                  app.config.json (SSOT) + schema
+├─ docs/                     WORKLOG, PIPELINE_FLOW, DATA_CATALOG, WEB_STRUCTURE
+├─ apps/web-react/src/       기준 앱 (:53710)
+│  ├─ components/layout/     Sidebar, Topbar, ToastHost, FeatureGuideModal
+│  ├─ components/panels/     탭별 데이터 패널
+│  ├─ components/pipeline/   PipelineCanvas, NodeInspector
+│  ├─ analysis/              실시간 탐지·추적·안전 판정
+│  ├─ engine/                분석 엔진 계층
+│  ├─ hooks/                 실시간 스트림/추적/사고
+│  ├─ pipeline/              그래프 생성·레이아웃·실행
+│  ├─ store/                 전역 상태
+│  └─ styles/global.css      테마·레이아웃·컴포넌트 스타일
+├─ services/fastapi/app/     CV 백엔드 (:53720)
+└─ services/express/src/     Node 백엔드 (:53721)
+```
+
+## 8. 실행
+
+```bash
+npm run dev             # 웹 :53710
+npm run backend:fastapi # API :53720
+npm run ports:check     # 전용 포트 충돌 검사
+npm run docs:code       # 코드 상세 문서 갱신
+```
+```
+
+</details>
+
+<details>
 <summary><code>apps/web-react/package.json</code></summary>
 
 ```json
@@ -2917,6 +3050,7 @@ export interface AppConfig {
     trackBuffer: NumericOption;
     realtimeImgsz: NumericOption;
     realtimeTiled: BoolOption;
+    personPoseVerify: BoolOption;
     personBoost: BoolOption;
     personBoostMinConf: NumericOption;
     analysisImgsz: NumericOption;
@@ -5106,7 +5240,10 @@ export const useStore = create<AppState>((set, get) => ({
 
   setTab: (tab) => set({ tab }),
   setVideo: (name, url, meta) => {
-    set({ video: { name, url, size: meta?.size, lastModified: meta?.lastModified } });
+    set({
+      video: { name, url, size: meta?.size, lastModified: meta?.lastModified },
+      result: null, measurements: [], liveEvent: null,
+    });
     scheduleAutoUpdate(get);
   },
   setSelectedNode: (id) => set({ selectedNodeId: id }),
@@ -5114,7 +5251,7 @@ export const useStore = create<AppState>((set, get) => ({
   setTopOption: (key, value) => {
     const config = cloneConfig(get().config);
     (config.options[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     get().pushToast(`옵션 변경: ${key} → ${value}`, 'info');
     scheduleAutoUpdate(get);
   },
@@ -5122,28 +5259,28 @@ export const useStore = create<AppState>((set, get) => ({
   setPerformance: (key, value) => {
     const config = cloneConfig(get().config);
     (config.performance[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     scheduleAutoUpdate(get);
   },
 
   setAccuracy: (key, value) => {
     const config = cloneConfig(get().config);
     (config.accuracy[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     scheduleAutoUpdate(get);
   },
 
   setMeasurement: (key, value) => {
     const config = cloneConfig(get().config);
     (config.measurement[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     scheduleAutoUpdate(get);
   },
 
   setDetection: (key, value) => {
     const config = cloneConfig(get().config);
     (config.detection[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     // 모델/런타임 변경은 백엔드에 즉시 반영 (재시작 불필요)
     if (key === 'model' || key === 'runtime') {
       const params = new URLSearchParams({
@@ -5162,21 +5299,21 @@ export const useStore = create<AppState>((set, get) => ({
     if (section === 'detection' || section === 'preprocessing' || section === 'accuracy') {
       clearResultCache();
     }
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     scheduleAutoUpdate(get);
   },
 
   setAutoUpdate: (value) => {
     const config = cloneConfig(get().config);
     config.pipeline.autoUpdate.value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     get().pushToast(`파이프라인 자동 업데이트 ${value ? '활성' : '비활성'}`, 'info');
   },
 
   setDebounce: (value) => {
     const config = cloneConfig(get().config);
     config.pipeline.autoUpdateDebounceMs.value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
   },
 
   toggleNode: (id) => {
@@ -5967,7 +6104,9 @@ export class RemoteDetector {
       // (예전에는 '차' 클래스당 1대만 표시해 여러 대가 보이지 않았다)
       let vehicleCount = 0;
       for (const det of candidates) {
-        if (accepted.some((a) => iou(a.bbox, det.bbox) > this.nmsIoU)) continue;
+        // 차량은 같은 객체의 캡/적재함이 여러 박스로 갈라지는 경우가 많아 더 엄격한 중복 제거
+        const overlapLimit = isPerson(det) ? this.nmsIoU : Math.min(this.nmsIoU, 0.35);
+        if (accepted.some((a) => iou(a.bbox, det.bbox) > overlapLimit)) continue;
         if (accepted.length >= 20) break;
         if (!isPerson(det)) {
           if (vehicleCount >= 10) continue;
@@ -12083,6 +12222,12 @@ export default function SettingsPanel() {
           onChange={(v) => setConfigSection('detection', 'trackBuffer', v)}
         />
         <ToggleField
+          label="포즈 관절로 사람 검증"
+          value={config.detection.personPoseVerify.value}
+          description={config.detection.personPoseVerify.description}
+          onChange={(v) => setConfigSection('detection', 'personPoseVerify', v)}
+        />
+        <ToggleField
           label="COCO 사람 보강"
           value={config.detection.personBoost.value}
           description={config.detection.personBoost.description}
@@ -13955,6 +14100,7 @@ _active_names: list[str] | None = None
 _pretrained_model = "yolov8n.pt"
 _tracker = "bytetrack"
 _runtime = "onnx"
+_pose_verify = True  # 사람 박스를 포즈 관절로 검증해 바닥/기계 오탐 제거
 
 
 def configure(detection: dict[str, Any]) -> None:
@@ -13971,6 +14117,8 @@ def configure(detection: dict[str, Any]) -> None:
     _active_path = str(MODEL_DIR / _pretrained_model)
     _tracker = options.get("tracker", {}).get("value", "bytetrack")
     _runtime = options.get("runtime", {}).get("value", "onnx")
+    global _pose_verify
+    _pose_verify = bool(options.get("personPoseVerify", {}).get("value", True))
 
 
 def use_model(path: str, names: list[str] | None = None) -> None:
@@ -14029,6 +14177,50 @@ def _to_percent(box, width: int, height: int) -> dict[str, float]:
     }
 
 
+def _bbox_iou(a: dict[str, float], b: dict[str, float]) -> float:
+    x1 = max(a.get("x", 0), b.get("x", 0))
+    y1 = max(a.get("y", 0), b.get("y", 0))
+    x2 = min(a.get("x", 0) + a.get("w", 0), b.get("x", 0) + b.get("w", 0))
+    y2 = min(a.get("y", 0) + a.get("h", 0), b.get("y", 0) + b.get("h", 0))
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    area_a = max(1.0, a.get("w", 0) * a.get("h", 0))
+    area_b = max(1.0, b.get("w", 0) * b.get("h", 0))
+    return inter / max(1.0, area_a + area_b - inter)
+
+
+def _verify_persons_with_pose(
+    image: np.ndarray, detections: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """사람 박스를 포즈 모델 관절로 검증하고, 낙상 행동을 태그한다."""
+    global _pose_verify
+    if not _pose_verify:
+        return detections
+    try:
+        from . import behavior_recognizer
+        poses = behavior_recognizer.recognize(image, 0.25)
+    except Exception as exc:
+        print(f"[pose verify] {type(exc).__name__}: {exc}", flush=True)
+        return detections
+    pose_boxes = [p.get("bbox", {}) for p in poses]
+    out = []
+    for d in detections:
+        if d.get("kind") == "person":
+            if not any(_bbox_iou(d.get("bbox", {}), pb) > 0.12 for pb in pose_boxes):
+                continue  # 관절이 없는 사람 박스는 오탐
+        out.append(d)
+    # 포즈가 찾은 사람을 결과에 추가 (커스텀 모델 누락 보완, COCO보다 오탐 적음)
+    for p in poses:
+        bb = p.get("bbox", {})
+        if not any(_bbox_iou(bb, d.get("bbox", {})) > 0.4
+                   for d in out if d.get("kind") == "person"):
+            out.append({
+                "label": "person", "labelKo": "사람", "kind": "person",
+                "confidence": round(float(p.get("confidence", 0.5)), 3),
+                "bbox": bb, "poseBehavior": p.get("labelKo", ""),
+            })
+    return out
+
+
 def detect_image(
     image: np.ndarray, threshold: float = 0.5, imgsz: int = 640, fast: bool = False,
     person_boost: bool = False, person_min_conf: float = 0.3,
@@ -14042,6 +14234,7 @@ def detect_image(
 
     image = preprocessing.apply(image)
     nms = preprocessing.settings()["nmsIoU"]
+    detections: list[dict[str, Any]] = []
     if _runtime in ("onnx", "openvino"):
         try:
             if _runtime == "openvino":
@@ -14054,33 +14247,33 @@ def detect_image(
                 fn = onnx_detector.detect
             if fast:
                 # 실시간 경로는 추가 스케일 추론을 하지 않는다 (프레임당 1~2회만 추론).
-                results = fn(image, threshold, imgsz=imgsz, model_path=_active_path, nms=nms)
+                detections = fn(image, threshold, imgsz=imgsz, model_path=_active_path, nms=nms)
                 if person_boost:
-                    results = _boost_people(image, results, threshold, imgsz, nms, person_min_conf)
-                return results
-            return resolution.detect(image, fn, threshold, nms, _active_path)
+                    detections = _boost_people(image, detections, threshold, imgsz, nms, person_min_conf)
+            else:
+                detections = resolution.detect(image, fn, threshold, nms, _active_path)
         except Exception as exc:
             print(f"[{_runtime} fallback] {type(exc).__name__}: {exc}", flush=True)  # 실패 시 PyTorch 경로로 폴백
-    model = get_model()
-    height, width = image.shape[:2]
-    results = model.predict(source=image, conf=threshold, imgsz=imgsz, iou=nms, verbose=False)
-    detections: list[dict[str, Any]] = []
-    for result in results:
-        if result.boxes is None:
-            continue
-        for box in result.boxes:
-            cls_id = int(box.cls.item())
-            name = model.names.get(cls_id, "object")
-            conf = float(box.conf.item())
-            bbox = _to_percent(box.xyxy[0].tolist(), width, height)
-            detections.append({
-                "label": name,
-                "labelKo": KOREAN_LABEL.get(name, name),
-                "kind": CLASS_KIND.get(name, "object"),
-                "confidence": round(conf, 3),
-                "bbox": bbox,
-            })
-    return detections
+    if not detections:
+        model = get_model()
+        height, width = image.shape[:2]
+        results = model.predict(source=image, conf=threshold, imgsz=imgsz, iou=nms, verbose=False)
+        for result in results:
+            if result.boxes is None:
+                continue
+            for box in result.boxes:
+                cls_id = int(box.cls.item())
+                name = model.names.get(cls_id, "object")
+                conf = float(box.conf.item())
+                bbox = _to_percent(box.xyxy[0].tolist(), width, height)
+                detections.append({
+                    "label": name,
+                    "labelKo": KOREAN_LABEL.get(name, name),
+                    "kind": CLASS_KIND.get(name, "object"),
+                    "confidence": round(conf, 3),
+                    "bbox": bbox,
+                })
+    return _verify_persons_with_pose(image, detections)
 
 
 def _plausible_person(d: dict[str, Any]) -> bool:
@@ -15150,6 +15343,15 @@ def analyze(detections: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str
             "zone": _zone_name(cx, cy) or state["zone"],
         })
         current_ids.add(best_id)
+
+        # 포즈 모델이 직접 낙상 자세를 판정한 경우 즉시 사고 이벤트
+        if det.get("poseBehavior") == "낙상 발생":
+            _emit(
+                "fall", best_id, events, "낙상 발생", "critical", 0.9,
+                "포즈 관절 분석에서 눕는 자세가 감지되었습니다.",
+                [f"구역 {state['zone']}", f"정지 {still:.1f}s"], state["zone"],
+            )
+            continue
 
         zone = state["zone"]
         # 수직 하강 + 정지 지속 → 추락 확정
@@ -18296,6 +18498,12 @@ def recognize(image: np.ndarray, threshold: float = 0.5) -> list[dict[str, Any]]
             found.append({
                 "id": f"bh-{track_id}",
                 "trackId": i + 1,
+                "bbox": {
+                    "x": round((x1 / w * 100), 2),
+                    "y": round((y1 / h * 100), 2),
+                    "w": round(bw, 2),
+                    "h": round(bh, 2),
+                },
                 "label": behavior,
                 "labelKo": LABEL_KO.get(behavior, behavior),
                 "category": "행동",

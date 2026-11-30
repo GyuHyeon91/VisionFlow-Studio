@@ -167,6 +167,12 @@ def recognize(image: np.ndarray, threshold: float = 0.5) -> list[dict[str, Any]]
             found.append({
                 "id": f"bh-{track_id}",
                 "trackId": i + 1,
+                "bbox": {
+                    "x": round((x1 / w * 100), 2),
+                    "y": round((y1 / h * 100), 2),
+                    "w": round(bw, 2),
+                    "h": round(bh, 2),
+                },
                 "label": behavior,
                 "labelKo": LABEL_KO.get(behavior, behavior),
                 "category": "행동",

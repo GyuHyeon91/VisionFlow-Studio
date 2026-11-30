@@ -20,6 +20,7 @@ const files = [
   'docs/ISOLATION.md',
   'docs/PIPELINE_FLOW.md',
   'docs/DATA_CATALOG.md',
+  'docs/WEB_STRUCTURE.md',
   'apps/web-react/package.json',
   'apps/web-react/vite.config.ts',
   'apps/web-react/tsconfig.json',

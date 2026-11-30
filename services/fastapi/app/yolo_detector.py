@@ -68,6 +68,7 @@ _active_names: list[str] | None = None
 _pretrained_model = "yolov8n.pt"
 _tracker = "bytetrack"
 _runtime = "onnx"
+_pose_verify = True  # 사람 박스를 포즈 관절로 검증해 바닥/기계 오탐 제거
 
 
 def configure(detection: dict[str, Any]) -> None:
@@ -84,6 +85,8 @@ def configure(detection: dict[str, Any]) -> None:
     _active_path = str(MODEL_DIR / _pretrained_model)
     _tracker = options.get("tracker", {}).get("value", "bytetrack")
     _runtime = options.get("runtime", {}).get("value", "onnx")
+    global _pose_verify
+    _pose_verify = bool(options.get("personPoseVerify", {}).get("value", True))
 
 
 def use_model(path: str, names: list[str] | None = None) -> None:
@@ -142,6 +145,50 @@ def _to_percent(box, width: int, height: int) -> dict[str, float]:
     }
 
 
+def _bbox_iou(a: dict[str, float], b: dict[str, float]) -> float:
+    x1 = max(a.get("x", 0), b.get("x", 0))
+    y1 = max(a.get("y", 0), b.get("y", 0))
+    x2 = min(a.get("x", 0) + a.get("w", 0), b.get("x", 0) + b.get("w", 0))
+    y2 = min(a.get("y", 0) + a.get("h", 0), b.get("y", 0) + b.get("h", 0))
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    area_a = max(1.0, a.get("w", 0) * a.get("h", 0))
+    area_b = max(1.0, b.get("w", 0) * b.get("h", 0))
+    return inter / max(1.0, area_a + area_b - inter)
+
+
+def _verify_persons_with_pose(
+    image: np.ndarray, detections: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """사람 박스를 포즈 모델 관절로 검증하고, 낙상 행동을 태그한다."""
+    global _pose_verify
+    if not _pose_verify:
+        return detections
+    try:
+        from . import behavior_recognizer
+        poses = behavior_recognizer.recognize(image, 0.25)
+    except Exception as exc:
+        print(f"[pose verify] {type(exc).__name__}: {exc}", flush=True)
+        return detections
+    pose_boxes = [p.get("bbox", {}) for p in poses]
+    out = []
+    for d in detections:
+        if d.get("kind") == "person":
+            if not any(_bbox_iou(d.get("bbox", {}), pb) > 0.12 for pb in pose_boxes):
+                continue  # 관절이 없는 사람 박스는 오탐
+        out.append(d)
+    # 포즈가 찾은 사람을 결과에 추가 (커스텀 모델 누락 보완, COCO보다 오탐 적음)
+    for p in poses:
+        bb = p.get("bbox", {})
+        if not any(_bbox_iou(bb, d.get("bbox", {})) > 0.4
+                   for d in out if d.get("kind") == "person"):
+            out.append({
+                "label": "person", "labelKo": "사람", "kind": "person",
+                "confidence": round(float(p.get("confidence", 0.5)), 3),
+                "bbox": bb, "poseBehavior": p.get("labelKo", ""),
+            })
+    return out
+
+
 def detect_image(
     image: np.ndarray, threshold: float = 0.5, imgsz: int = 640, fast: bool = False,
     person_boost: bool = False, person_min_conf: float = 0.3,
@@ -155,6 +202,7 @@ def detect_image(
 
     image = preprocessing.apply(image)
     nms = preprocessing.settings()["nmsIoU"]
+    detections: list[dict[str, Any]] = []
     if _runtime in ("onnx", "openvino"):
         try:
             if _runtime == "openvino":
@@ -167,33 +215,33 @@ def detect_image(
                 fn = onnx_detector.detect
             if fast:
                 # 실시간 경로는 추가 스케일 추론을 하지 않는다 (프레임당 1~2회만 추론).
-                results = fn(image, threshold, imgsz=imgsz, model_path=_active_path, nms=nms)
+                detections = fn(image, threshold, imgsz=imgsz, model_path=_active_path, nms=nms)
                 if person_boost:
-                    results = _boost_people(image, results, threshold, imgsz, nms, person_min_conf)
-                return results
-            return resolution.detect(image, fn, threshold, nms, _active_path)
+                    detections = _boost_people(image, detections, threshold, imgsz, nms, person_min_conf)
+            else:
+                detections = resolution.detect(image, fn, threshold, nms, _active_path)
         except Exception as exc:
             print(f"[{_runtime} fallback] {type(exc).__name__}: {exc}", flush=True)  # 실패 시 PyTorch 경로로 폴백
-    model = get_model()
-    height, width = image.shape[:2]
-    results = model.predict(source=image, conf=threshold, imgsz=imgsz, iou=nms, verbose=False)
-    detections: list[dict[str, Any]] = []
-    for result in results:
-        if result.boxes is None:
-            continue
-        for box in result.boxes:
-            cls_id = int(box.cls.item())
-            name = model.names.get(cls_id, "object")
-            conf = float(box.conf.item())
-            bbox = _to_percent(box.xyxy[0].tolist(), width, height)
-            detections.append({
-                "label": name,
-                "labelKo": KOREAN_LABEL.get(name, name),
-                "kind": CLASS_KIND.get(name, "object"),
-                "confidence": round(conf, 3),
-                "bbox": bbox,
-            })
-    return detections
+    if not detections:
+        model = get_model()
+        height, width = image.shape[:2]
+        results = model.predict(source=image, conf=threshold, imgsz=imgsz, iou=nms, verbose=False)
+        for result in results:
+            if result.boxes is None:
+                continue
+            for box in result.boxes:
+                cls_id = int(box.cls.item())
+                name = model.names.get(cls_id, "object")
+                conf = float(box.conf.item())
+                bbox = _to_percent(box.xyxy[0].tolist(), width, height)
+                detections.append({
+                    "label": name,
+                    "labelKo": KOREAN_LABEL.get(name, name),
+                    "kind": CLASS_KIND.get(name, "object"),
+                    "confidence": round(conf, 3),
+                    "bbox": bbox,
+                })
+    return _verify_persons_with_pose(image, detections)
 
 
 def _plausible_person(d: dict[str, Any]) -> bool:

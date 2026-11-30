@@ -67,6 +67,7 @@ export interface AppConfig {
     trackBuffer: NumericOption;
     realtimeImgsz: NumericOption;
     realtimeTiled: BoolOption;
+    personPoseVerify: BoolOption;
     personBoost: BoolOption;
     personBoostMinConf: NumericOption;
     analysisImgsz: NumericOption;

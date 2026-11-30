@@ -195,6 +195,12 @@ export default function SettingsPanel() {
           onChange={(v) => setConfigSection('detection', 'trackBuffer', v)}
         />
         <ToggleField
+          label="포즈 관절로 사람 검증"
+          value={config.detection.personPoseVerify.value}
+          description={config.detection.personPoseVerify.description}
+          onChange={(v) => setConfigSection('detection', 'personPoseVerify', v)}
+        />
+        <ToggleField
           label="COCO 사람 보강"
           value={config.detection.personBoost.value}
           description={config.detection.personBoost.description}

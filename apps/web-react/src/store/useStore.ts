@@ -179,7 +179,10 @@ export const useStore = create<AppState>((set, get) => ({
 
   setTab: (tab) => set({ tab }),
   setVideo: (name, url, meta) => {
-    set({ video: { name, url, size: meta?.size, lastModified: meta?.lastModified } });
+    set({
+      video: { name, url, size: meta?.size, lastModified: meta?.lastModified },
+      result: null, measurements: [], liveEvent: null,
+    });
     scheduleAutoUpdate(get);
   },
   setSelectedNode: (id) => set({ selectedNodeId: id }),
@@ -187,7 +190,7 @@ export const useStore = create<AppState>((set, get) => ({
   setTopOption: (key, value) => {
     const config = cloneConfig(get().config);
     (config.options[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     get().pushToast(`옵션 변경: ${key} → ${value}`, 'info');
     scheduleAutoUpdate(get);
   },
@@ -195,28 +198,28 @@ export const useStore = create<AppState>((set, get) => ({
   setPerformance: (key, value) => {
     const config = cloneConfig(get().config);
     (config.performance[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     scheduleAutoUpdate(get);
   },
 
   setAccuracy: (key, value) => {
     const config = cloneConfig(get().config);
     (config.accuracy[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     scheduleAutoUpdate(get);
   },
 
   setMeasurement: (key, value) => {
     const config = cloneConfig(get().config);
     (config.measurement[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     scheduleAutoUpdate(get);
   },
 
   setDetection: (key, value) => {
     const config = cloneConfig(get().config);
     (config.detection[key] as { value: unknown }).value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     // 모델/런타임 변경은 백엔드에 즉시 반영 (재시작 불필요)
     if (key === 'model' || key === 'runtime') {
       const params = new URLSearchParams({
@@ -235,21 +238,21 @@ export const useStore = create<AppState>((set, get) => ({
     if (section === 'detection' || section === 'preprocessing' || section === 'accuracy') {
       clearResultCache();
     }
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     scheduleAutoUpdate(get);
   },
 
   setAutoUpdate: (value) => {
     const config = cloneConfig(get().config);
     config.pipeline.autoUpdate.value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
     get().pushToast(`파이프라인 자동 업데이트 ${value ? '활성' : '비활성'}`, 'info');
   },
 
   setDebounce: (value) => {
     const config = cloneConfig(get().config);
     config.pipeline.autoUpdateDebounceMs.value = value;
-    set({ config });
+    set({ config, result: null, measurements: [], liveEvent: null });
   },
 
   toggleNode: (id) => {

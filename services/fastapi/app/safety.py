@@ -112,6 +112,15 @@ def analyze(detections: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str
         })
         current_ids.add(best_id)
 
+        # 포즈 모델이 직접 낙상 자세를 판정한 경우 즉시 사고 이벤트
+        if det.get("poseBehavior") == "낙상 발생":
+            _emit(
+                "fall", best_id, events, "낙상 발생", "critical", 0.9,
+                "포즈 관절 분석에서 눕는 자세가 감지되었습니다.",
+                [f"구역 {state['zone']}", f"정지 {still:.1f}s"], state["zone"],
+            )
+            continue
+
         zone = state["zone"]
         # 수직 하강 + 정지 지속 → 추락 확정
         if state["drop_candidate"] and still >= _settings["stillSec"] and not state["confirmed"]:

@@ -268,7 +268,9 @@ export class RemoteDetector {
       // (예전에는 '차' 클래스당 1대만 표시해 여러 대가 보이지 않았다)
       let vehicleCount = 0;
       for (const det of candidates) {
-        if (accepted.some((a) => iou(a.bbox, det.bbox) > this.nmsIoU)) continue;
+        // 차량은 같은 객체의 캡/적재함이 여러 박스로 갈라지는 경우가 많아 더 엄격한 중복 제거
+        const overlapLimit = isPerson(det) ? this.nmsIoU : Math.min(this.nmsIoU, 0.35);
+        if (accepted.some((a) => iou(a.bbox, det.bbox) > overlapLimit)) continue;
         if (accepted.length >= 20) break;
         if (!isPerson(det)) {
           if (vehicleCount >= 10) continue;
