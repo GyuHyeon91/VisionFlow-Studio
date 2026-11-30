@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~112단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~113단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1376,6 +1376,14 @@
 
 **검증**: 개구부 추락 영상 재분석 결과 잔해를 사람으로 잡던 34% 박스 제거 → 사람 0건. 창고 영상에서는 실제 사람 0.6 감지 유지
 
+## 113단계 — COCO 사람 보강 기본 OFF (오탐 우선 제거)
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `app.config.json` | **[수정]** | `detection.personBoost` 기본값 `true → false`. 중장비·야간 장면에서 빈 바닥·기계를 사람(82~87%)으로 잡아 캡션(사람 없음)과 모순되던 문제 제거 |
+
+**검증**: `/api/config`에서 `personBoost=false` 확인. 지게차 장면의 빈 바닥 사람 박스 제거, 실제 사람 감지는 커스텀 모델에만 의존(재현율은 낮아질 수 있음). 옵션에서 ON으로 전환 가능
+
 <!-- CODE_DETAILS_START -->
 
 ## 코드 상세 (파일명 클릭 시 전체 코드 펼침)
@@ -1594,8 +1602,8 @@
       "description": "추적 표시 클래스. all=전체, person_vehicle=사람/차량, person_only=사람만 (지게차 오탐 완전 차단)"
     },
     "personBoost": {
-      "value": true,
-      "description": "COCO 사전학습 모델로 사람을 추가 감지. 커스텀 모델의 사람 감지 퇴화를 보완 (신뢰도 0.3 이상만 병합)"
+      "value": false,
+      "description": "COCO 사전학습 모델로 사람을 추가 감지 (기본 OFF). 야간·중장비 장면에서 빈 바닥·기계를 사람으로 오탐하는 원인이 되므로, 커스텀 모델 감지만 사용. 필요 시 옵션에서 ON"
     },
     "personBoostMinConf": {
       "value": 0.45,
