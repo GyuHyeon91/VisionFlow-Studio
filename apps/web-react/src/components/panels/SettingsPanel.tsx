@@ -183,6 +183,12 @@ export default function SettingsPanel() {
           option={config.detection.realtimeImgsz as RangeOptionLike}
           onChange={(v) => setConfigSection('detection', 'realtimeImgsz', v)}
         />
+        <ToggleField
+          label="소형 객체 탐지 (4분할 추론)"
+          value={config.detection.realtimeTiled.value}
+          description={config.detection.realtimeTiled.description}
+          onChange={(v) => setConfigSection('detection', 'realtimeTiled', v)}
+        />
         <RangeField
           label="추적 버퍼 (가려짐 유지 프레임)"
           option={config.detection.trackBuffer as RangeOptionLike}

@@ -177,6 +177,10 @@
       "max": 0.7,
       "description": "COCO 사람 보강 최소 신뢰도. 기본 0.45로 오탐 억제. 사람이 0명일 때만 경량 모델(320px)로 보강"
     },
+    "realtimeTiled": {
+      "value": false,
+      "description": "실시간 프레임을 4분할해 각각 추론 — 원거리·소형 객체 인식 향상, 지연 약 3~4배"
+    },
     "analysisImgsz": {
       "value": 640,
       "min": 320,

@@ -10,6 +10,8 @@ export default function StreamPredictionPanel() {
   const pushToast = useStore((s) => s.pushToast);
   const { event, connected } = useAnalysisStream();
   const [url, setUrl] = useState(config.streaming.rtspUrl.value);
+  const [sourceMode, setSourceMode] = useState<'rtsp' | 'webcam'>('rtsp');
+  const [webcamIndex, setWebcamIndex] = useState('0');
   const [streamStatus, setStreamStatus] = useState<{ running: boolean; frames: number; lastError: string | null } | null>(null);
   const [eventCount, setEventCount] = useState(0);
   const [runtime, setRuntime] = useState<{ broker?: { type: string; connected: boolean }; webrtcUrl?: string } | null>(null);
@@ -33,12 +35,28 @@ export default function StreamPredictionPanel() {
     return () => clearInterval(timer);
   }, [event?.timestamp]);
 
+  const sourceValue = sourceMode === 'webcam' ? `webcam:${webcamIndex}` : url;
+
+  const checkSource = async () => {
+    try {
+      const r = await fetch(`${backendBaseUrl()}/api/rtsp/check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: sourceValue }),
+      });
+      const j = await r.json();
+      pushToast(j.ok ? `연결 성공 · ${j.width}×${j.height} @ ${j.fps}fps` : `연결 실패: ${j.error ?? '알 수 없음'}`, j.ok ? 'success' : 'warning');
+    } catch (e) {
+      pushToast(`확인 실패: ${(e as Error).message}`, 'warning');
+    }
+  };
+
   const control = async (action: 'start' | 'stop') => {
     try {
       const res = await fetch(`${backendBaseUrl()}/api/stream/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: action === 'start' ? JSON.stringify({ rtspUrl: url }) : undefined,
+        body: action === 'start' ? JSON.stringify({ rtspUrl: sourceValue }) : undefined,
       });
       if (!res.ok) throw new Error('요청 실패');
       pushToast(action === 'start' ? 'RTSP 분석을 시작했습니다.' : 'RTSP 분석을 중지했습니다.', 'success');
@@ -59,20 +77,41 @@ export default function StreamPredictionPanel() {
         right={<span className={`chip ${connected ? 'accent' : ''}`}>{connected ? 'WS 연결' : 'WS 대기'}</span>}
         bodyClassName="card-pad"
       >
+        <div className="flex gap-2 wrap" style={{ marginBottom: 10 }}>
+          <button className={`ghost-btn ${sourceMode === 'rtsp' ? 'accent' : ''}`} onClick={() => setSourceMode('rtsp')}>RTSP 카메라</button>
+          <button className={`ghost-btn ${sourceMode === 'webcam' ? 'accent' : ''}`} onClick={() => setSourceMode('webcam')}>웹캠</button>
+        </div>
         <div className="field">
-          <div className="field-label"><span>RTSP 주소</span></div>
-          <input
-            className="ghost-btn full"
-            style={{ cursor: 'text', justifyContent: 'flex-start', color: 'var(--text)' }}
-            value={url}
-            placeholder="rtsp://user:pass@camera/stream"
-            onChange={(e) => setUrl(e.target.value)}
-          />
+          <div className="field-label"><span>{sourceMode === 'rtsp' ? 'RTSP 주소' : '웹캠 인덱스'}</span></div>
+          {sourceMode === 'rtsp' ? (
+            <input
+              className="ghost-btn full"
+              style={{ cursor: 'text', justifyContent: 'flex-start', color: 'var(--text)' }}
+              value={url}
+              placeholder="rtsp://user:pass@camera/stream"
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          ) : (
+            <input
+              className="ghost-btn full"
+              style={{ cursor: 'text', justifyContent: 'flex-start', color: 'var(--text)' }}
+              value={webcamIndex}
+              placeholder="0 (기본 웹캠)"
+              onChange={(e) => setWebcamIndex(e.target.value)}
+            />
+          )}
         </div>
         <div className="flex gap-2 wrap">
-          <button className="primary-btn" onClick={() => control('start')} disabled={!url || streamStatus?.running}><Radio size={14} /> 분석 시작</button>
+          <button className="ghost-btn" onClick={() => void checkSource()}><Activity size={14} /> 연결 확인</button>
+          <button className="primary-btn" onClick={() => control('start')} disabled={!sourceValue || streamStatus?.running}><Radio size={14} /> 분석 시작</button>
           <button className="ghost-btn" onClick={() => control('stop')} disabled={!streamStatus?.running}>분석 중지</button>
         </div>
+        {streamStatus?.running && (
+          <div className="stream-preview">
+            <img src={`${backendBaseUrl()}/api/stream/mjpeg`} alt="실시간 분석 영상" />
+            <span className="stream-badge">LIVE · {sourceValue}</span>
+          </div>
+        )}
         <div className="divider" />
         <div className="flex justify-between text-sm"><span className="dim">서버 상태</span><b className="mono">{streamStatus?.running ? 'RUNNING' : 'IDLE'}</b></div>
         <div className="flex justify-between text-sm mt-2"><span className="dim">처리 프레임</span><b className="mono">{streamStatus?.frames ?? 0}</b></div>

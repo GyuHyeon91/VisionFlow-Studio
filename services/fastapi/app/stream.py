@@ -10,20 +10,42 @@ from typing import Any
 import cv2
 import numpy as np
 
-from . import events, event_store, prediction, yolo_detector
+from . import events, event_store, prediction, yolo_detector, accident_analyzer, safety
 
 CLIP_DIR = Path(__file__).resolve().parents[2] / ".data" / "clips"
 CLIP_DIR.mkdir(parents=True, exist_ok=True)
 
 _state: dict[str, Any] = {"running": False, "url": "", "frames": 0, "lastError": None}
 _capture = None
+_last_jpeg: bytes | None = None
 _thread = None
 _stop = threading.Event()
 
 
+def _open_capture(url: str):
+    """RTSP 주소 또는 webcam:0 / 0 형태의 웹캠 인덱스를 지원."""
+    s = str(url).strip()
+    if s.lower().startswith("webcam:"):
+        return cv2.VideoCapture(int(s.split(":", 1)[1] or 0))
+    if s.isdigit():
+        return cv2.VideoCapture(int(s))
+    return cv2.VideoCapture(s)
+
+
+def mjpeg_generator():
+    """마지막 분석 프레임을 MJPEG로 브라우저에 푸시한다. 스트림이 없으면 종료."""
+    global _last_jpeg
+    while _state["running"]:
+        frame = _last_jpeg
+        if frame is not None:
+            yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
+        time.sleep(0.1)
+
+
 def _worker(url: str, config: dict[str, Any]) -> None:
-    global _capture, _state
-    cap = cv2.VideoCapture(url)
+    global _capture, _state, _last_jpeg
+    accident_analyzer.reset()
+    cap = _open_capture(url)
     _capture = cap
     if not cap.isOpened():
         _state.update({"running": False, "lastError": "cannot open stream"})
@@ -52,13 +74,22 @@ def _worker(url: str, config: dict[str, Any]) -> None:
             _state["lastError"] = str(exc)
             idx += 1
             continue
+        ok_jpg, jpg = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        if ok_jpg:
+            _last_jpeg = jpg.tobytes()
         preds = prediction.update_and_predict(dets, roi, horizon) if config.get("prediction", {}).get("enabled", {}).get("value", True) else []
+        safety_events, context = safety.analyze(dets)
+        accident_events = accident_analyzer.analyze(dets, preds)
         event = {
             "type": "stream_frame",
             "source": url,
             "detections": dets,
             "predictions": preds,
-            "danger": any(p.get("danger") for p in preds),
+            "safetyEvents": safety_events,
+            "accidentEvents": accident_events,
+            "contextDescription": context,
+            "danger": any(p.get("danger") for p in preds)
+                      or any(e.get("severity") == "critical" for e in accident_events),
             "timestamp": time.time(),
         }
         events.publish_sync(event)

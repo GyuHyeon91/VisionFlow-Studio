@@ -1192,3 +1192,11 @@ input[type='range']::-webkit-slider-thumb {
 .forensics-images > div { display: flex; flex-direction: column; gap: 4px; }
 .forensics-images span { font-size: 10px; color: var(--text-dim); }
 .forensics-images img, .forensics-images canvas { width: 100%; border-radius: 6px; background: #050a14; }
+
+/* 실시간 스트림 미리보기 */
+.stream-preview { position: relative; margin-top: 12px; border-radius: 8px; overflow: hidden; background: #050a14; }
+.stream-preview img { display: block; width: 100%; max-height: 320px; object-fit: contain; }
+.stream-badge {
+  position: absolute; left: 8px; top: 8px; padding: 3px 7px; border-radius: 5px;
+  font: 700 10px var(--mono); background: var(--danger); color: #fff;
+}

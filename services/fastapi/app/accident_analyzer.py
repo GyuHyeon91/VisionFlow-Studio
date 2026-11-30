@@ -22,6 +22,29 @@ from typing import Any
 _history: dict[str, deque[dict[str, Any]]] = {}
 _MAX_HISTORY = 60
 _MAX_AGE_SEC = 8.0
+# 같은 트랙·같은 유형 이벤트를 매 프레임 반복 발행하지 않기 위한 쿨다운
+_last_event: dict[str, float] = {}
+_EVENT_COOLDOWN_SEC = 5.0
+_MAX_EVENTS_PER_FRAME = 5
+
+_VEHICLE_TOKENS = ("차", "트럭", "버스", "car", "truck", "bus", "vehicle", "forklift", "지게차")
+
+
+def _is_vehicle(entry: dict[str, Any]) -> bool:
+    label = str(entry.get("label", "")).lower()
+    kind = str(entry.get("kind", "")).lower()
+    return kind == "vehicle" or any(t in label or t in kind for t in _VEHICLE_TOKENS)
+
+
+def _emit(events: list[dict[str, Any]], event: dict[str, Any], now: float) -> None:
+    if len(events) >= _MAX_EVENTS_PER_FRAME:
+        return
+    ids = event.get("trackIds") or ([event["trackId"]] if event.get("trackId") else [])
+    key = f"{event['type']}|{':'.join(sorted(str(i) for i in ids))}"
+    if now - _last_event.get(key, -1e9) < _EVENT_COOLDOWN_SEC:
+        return
+    _last_event[key] = now
+    events.append(event)
 
 _settings: dict[str, Any] = {
     "enabled": True,
@@ -46,6 +69,7 @@ def settings() -> dict[str, Any]:
 
 def reset() -> None:
     _history.clear()
+    _last_event.clear()
 
 
 def _record(track_id: str, x: float, y: float, w: float, h: float, label: str, now: float,
@@ -102,6 +126,9 @@ def analyze(
     # 1) 급정지: 최근 속도가 높았다가 현재 거의 정지
     for tid in ids:
         q = _history[tid]
+        # 급정지는 차량에만 적용 — 사람의 정지(춤·작업)를 사고로 오인하지 않는다
+        if not _is_vehicle(q[-1]):
+            continue
         if len(q) < _settings["minFrames"]:
             continue
         vx, vy = _speed(q)
@@ -117,17 +144,19 @@ def analyze(
                 (recent[i]["y"] - recent[i - 1]["y"]) / dt,
             ))
         if peak >= 12 and speed < _settings["stopSpeedThreshold"]:
-            events.append({
+            _emit(events, {
                 "type": "sudden_stop", "labelKo": "급정지 의심", "severity": "warning",
                 "trackId": tid, "confidence": min(0.95, 0.5 + peak / 100),
                 "evidence": [f"최고 속도 {peak:.1f}%/s → 현재 {speed:.1f}%/s"],
-            })
+            }, now)
 
     # 2) 충돌: 두 트랙 거리가 짧아지며 속도가 급감
     for i in range(len(ids)):
         for j in range(i + 1, len(ids)):
             a, b = _history[ids[i]], _history[ids[j]]
             if not a or not b:
+                continue
+            if not (_is_vehicle(a[-1]) and _is_vehicle(b[-1])):
                 continue
             if a[-1]["t"] != b[-1]["t"]:
                 continue
@@ -145,12 +174,12 @@ def analyze(
                 vax, vay = _speed(a)
                 vbx, vby = _speed(b)
                 if math.hypot(vax, vbx) + math.hypot(vbx, vby) < 12:
-                    events.append({
+                    _emit(events, {
                         "type": "collision", "labelKo": "차량 충돌 의심", "severity": "critical",
                         "trackIds": [ids[i], ids[j]], "confidence": min(0.95, 0.55 + drop * 0.4),
                         "evidence": [f"거리 {dist_before:.1f}% → {dist_now:.1f}% ({drop * 100:.0f}% 감소)",
                                      "충돌 후 두 객체 감속"],
-                    })
+                    }, now)
 
     # 3) 넘어짐/추락: 수직 하강 또는 자세 변화(종횡비 급변) + 정지
     for tid in ids:
@@ -169,32 +198,34 @@ def analyze(
         ar_last = window[-1]["w"] / max(1.0, window[-1]["h"])
         posture_change = ar_last - ar_first
         # 붕괴 현장처럼 갑자기 아래로 이동하거나 자세가 눕는 경우
-        fall_by_drop = y_drop >= _settings["fallDropPct"]
-        fall_by_posture = posture_change >= 0.35 and y_drop >= 2.0
+        # 낙상은 '눕는 자세 변화'가 핵심 증거. 단순 수직 이동(댄스·앉기)은 제외한다.
+        drop_threshold = max(float(_settings["fallDropPct"]), 12.0)
+        fall_by_posture = posture_change >= 0.30 and y_drop >= 4.0
+        fall_by_drop = y_drop >= 20.0 and posture_change >= 0.15
         if fall_by_drop or fall_by_posture:
-            still = abs(vy) < _settings["stopSpeedThreshold"] or y_drop >= _settings["fallDropPct"] * 1.5
+            still = abs(vy) < _settings["stopSpeedThreshold"] or y_drop >= drop_threshold * 1.5
             if still:
                 evidence = [f"수직 하강 {y_drop:.1f}%",
                             f"자세 변화(종횡비) {ar_first:.2f} → {ar_last:.2f}"]
                 if fall_by_posture and not fall_by_drop:
                     evidence.insert(0, "급격한 자세 변화(넘어짐) 감지")
-                events.append({
+                _emit(events, {
                     "type": "fall", "labelKo": "추락·넘어짐 의심", "severity": "critical",
                     "trackId": tid,
                     "confidence": min(0.95, 0.5 + max(y_drop / 40, posture_change)),
                     "evidence": evidence,
-                })
+                }, now)
 
     # 4) 위험 근접: 예측 경로가 가까운 상태가 일정 시간 지속
     proximity = _settings.get("proximitySec", 1.5)
     for p in predictions or []:
         if not p.get("danger") or not p.get("collisionWith"):
             continue
-        events.append({
+        _emit(events, {
             "type": "proximity", "labelKo": "위험 근접", "severity": "warning",
             "trackId": p.get("id"), "confidence": 0.6,
             "evidence": [f"예측 경로 충돌: {p.get('collisionWith')}"],
-        })
+        }, now)
 
     # 5) 지게차-작업자 충돌 위험: 두 객체가 급격히 가까워지고 감속
     for i in range(len(ids)):
@@ -216,13 +247,13 @@ def analyze(
             d_before = math.hypot(wa[0]["x"] - wb[0]["x"], wa[0]["y"] - wb[0]["y"])
             d_now = math.hypot(la["x"] - lb["x"], la["y"] - lb["y"])
             if d_before > 1 and d_now < d_before * 0.5 and d_now < 12:
-                events.append({
+                _emit(events, {
                     "type": "forklift_worker", "labelKo": "지게차-작업자 충돌 의심",
                     "severity": "critical", "trackIds": [ids[i], ids[j]],
                     "confidence": min(0.95, 0.6 + (1 - d_now / d_before) * 0.35),
                     "evidence": [f"지게차-작업자 거리 {d_before:.1f}% → {d_now:.1f}%",
                                  "상호 접근 후 감속"],
-                })
+                }, now)
 
     # 6) 추돌 위험: 같은 방향으로 주행하던 후방 객체가 급격히 접근
     for i in range(len(ids)):
@@ -230,6 +261,9 @@ def analyze(
             a, b = _history[ids[i]], _history[ids[j]]
             la, lb = a[-1], b[-1]
             if la["t"] != lb["t"] or len(a) < 3 or len(b) < 3:
+                continue
+            # 추돌은 차량끼리만 판단 (사람의 보행 접근은 사고가 아님)
+            if not (_is_vehicle(la) and _is_vehicle(lb)):
                 continue
             vax, vay = _speed(a)
             vbx, vby = _speed(b)
@@ -242,11 +276,11 @@ def analyze(
             dy = abs(la["y"] - lb["y"])
             d_now = math.hypot(la["x"] - lb["x"], la["y"] - lb["y"])
             if dy < 8 and d_now < 15 and math.hypot(vax, vay) > 6:
-                events.append({
+                _emit(events, {
                     "type": "rear_end", "labelKo": "추돌 위험", "severity": "warning",
                     "trackIds": [ids[i], ids[j]], "confidence": 0.62,
                     "evidence": [f"동일 차선 후방 접근 {d_now:.1f}%",
                                  f"선행 객체 속도 {math.hypot(vbx, vby):.1f}%/s"],
-                })
+                }, now)
 
     return events

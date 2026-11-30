@@ -257,13 +257,16 @@ export class RemoteDetector {
         })
         .sort((a: Detection, b: Detection) => b.confidence - a.confidence);
 
-      // 사람은 여러 명 허용. 차량/중장비는 같은 클래스 중복만 제거.
-      const usedVehicleLabels = new Set<string>();
+      // 사람·차량 모두 여러 개 허용. 동일 위치 중복만 IoU로 제거한다.
+      // (예전에는 '차' 클래스당 1대만 표시해 여러 대가 보이지 않았다)
+      let vehicleCount = 0;
       for (const det of candidates) {
-        if (!isPerson(det) && usedVehicleLabels.has(det.label)) continue;
         if (accepted.some((a) => iou(a.bbox, det.bbox) > this.nmsIoU)) continue;
-        if (accepted.length >= 16) break;
-        if (!isPerson(det)) usedVehicleLabels.add(det.label);
+        if (accepted.length >= 20) break;
+        if (!isPerson(det)) {
+          if (vehicleCount >= 10) continue;
+          vehicleCount += 1;
+        }
         accepted.push(det);
 
         const cx = det.bbox.x + det.bbox.w / 2;

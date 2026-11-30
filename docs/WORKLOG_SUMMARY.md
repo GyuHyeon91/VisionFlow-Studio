@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~107단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~108단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1321,4 +1321,17 @@
 | `ModelTrainingPanel.tsx` | **[추가]** | 중장비 프리셋(forklift/excavator/crane) — COCO에 없는 클래스는 직접 라벨 수집 후 학습 필요함을 안내 |
 
 **검증**: 실제 프레임 6회 호출 웜업 후 18~20ms, 검출 4건 유지. 지게차는 COCO에 클래스가 없어 `car/truck`으로 매핑되는 한계는 남아 있으며, 실제 인식은 `forklift` 라벨 데이터 학습 후 가능
+
+## 108단계 — 사고 오탐 대량 제거·실시간 캠 연동 완성
+
+| 코드 | 작업 | 내용 |
+|---|---|
+| `accident_analyzer.py` | **[수정]** | 급정지·추돌·충돌을 **차량 트랙에만** 적용. 이벤트 쿨다운 5초·프레임당 최대 5건. 낙상은 자세 변화 0.30 이상 필수. 댄스 영상 910건 → 0건 |
+| `yolo_detector.py` | **[추가]** | `detect_tiled()` 2x2 분할 추론 — 소형 객체 보완 옵션 |
+| `main.py` | **[추가]** | `realtimeTiled` 옵션 적용, `/api/stream/mjpeg` MJPEG 스트리밍 엔드포인트 |
+| `stream.py` | **[수정]** | 웹캠(`webcam:0`/`0`) 지원, MJPEG 프레임 캐시, 사고·안전 이벤트를 WebSocket/이벤트 로그에 발행 |
+| `StreamPredictionPanel.tsx` | **[수정]** | RTSP/웹캠 소스 선택, 연결 확인, MJPEG 실시간 미리보기 |
+| `RemoteDetector.ts` | **[수정]** | 같은 클래스 차량 1대만 표시하던 제거 — 최대 10대·20박스 허용 |
+
+**검증**: 댄스 12초 구간 사고 910건 → **0건**, `/api/stream/mjpeg` 200 + JPEG 데이터 확인, 영상 파일 소스로 25프레임 처리 확인, 빌드 통과
 

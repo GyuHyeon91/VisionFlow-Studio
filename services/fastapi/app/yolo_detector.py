@@ -208,6 +208,39 @@ def _plausible_person(d: dict[str, Any]) -> bool:
     )
 
 
+def detect_tiled(
+    image: np.ndarray,
+    threshold: float,
+    imgsz: int,
+    person_boost: bool,
+    min_conf: float,
+) -> list[dict[str, Any]]:
+    """프레임을 2x2로 나눠 각각 추론해 원거리·소형 객체를 보완한다."""
+    from . import preprocessing, resolution
+
+    h, w = image.shape[:2]
+    x_mid, y_mid = w // 2, h // 2
+    regions = [
+        (0, 0, x_mid, y_mid),
+        (x_mid, 0, w, y_mid),
+        (0, y_mid, x_mid, h),
+        (x_mid, y_mid, w, h),
+    ]
+    found: list[dict[str, Any]] = []
+    for x0, y0, x1, y1 in regions:
+        if x1 - x0 < 32 or y1 - y0 < 32:
+            continue
+        sub = image[y0:y1, x0:x1]
+        for d in detect_image(sub, threshold, imgsz, True, person_boost, min_conf):
+            b = dict(d.get("bbox") or {})
+            b["x"] = round((x0 + b.get("x", 0) / 100 * (x1 - x0)) / w * 100, 2)
+            b["y"] = round((y0 + b.get("y", 0) / 100 * (y1 - y0)) / h * 100, 2)
+            b["w"] = round(b.get("w", 0) / 100 * (x1 - x0) / w * 100, 2)
+            b["h"] = round(b.get("h", 0) / 100 * (y1 - y0) / h * 100, 2)
+            found.append({**d, "bbox": b})
+    return resolution._fuse(found, preprocessing.settings()["nmsIoU"]) if found else []
+
+
 def is_plausible_person(d: dict[str, Any]) -> bool:
     return _plausible_person(d)
 

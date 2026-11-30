@@ -66,6 +66,7 @@ export interface AppConfig {
     tracker: EnumOption<'nearest' | 'bytetrack' | 'botsort'>;
     trackBuffer: NumericOption;
     realtimeImgsz: NumericOption;
+    realtimeTiled: BoolOption;
     personBoost: BoolOption;
     personBoostMinConf: NumericOption;
     analysisImgsz: NumericOption;

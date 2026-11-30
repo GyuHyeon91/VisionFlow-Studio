@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~107단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~108단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1322,6 +1322,19 @@
 
 **검증**: 실제 프레임 6회 호출 웜업 후 18~20ms, 검출 4건 유지. 지게차는 COCO에 클래스가 없어 `car/truck`으로 매핑되는 한계는 남아 있으며, 실제 인식은 `forklift` 라벨 데이터 학습 후 가능
 
+## 108단계 — 사고 오탐 대량 제거·실시간 캠 연동 완성
+
+| 코드 | 작업 | 내용 |
+|---|---|
+| `accident_analyzer.py` | **[수정]** | 급정지·추돌·충돌을 **차량 트랙에만** 적용. 이벤트 쿨다운 5초·프레임당 최대 5건. 낙상은 자세 변화 0.30 이상 필수. 댄스 영상 910건 → 0건 |
+| `yolo_detector.py` | **[추가]** | `detect_tiled()` 2x2 분할 추론 — 소형 객체 보완 옵션 |
+| `main.py` | **[추가]** | `realtimeTiled` 옵션 적용, `/api/stream/mjpeg` MJPEG 스트리밍 엔드포인트 |
+| `stream.py` | **[수정]** | 웹캠(`webcam:0`/`0`) 지원, MJPEG 프레임 캐시, 사고·안전 이벤트를 WebSocket/이벤트 로그에 발행 |
+| `StreamPredictionPanel.tsx` | **[수정]** | RTSP/웹캠 소스 선택, 연결 확인, MJPEG 실시간 미리보기 |
+| `RemoteDetector.ts` | **[수정]** | 같은 클래스 차량 1대만 표시하던 제거 — 최대 10대·20박스 허용 |
+
+**검증**: 댄스 12초 구간 사고 910건 → **0건**, `/api/stream/mjpeg` 200 + JPEG 데이터 확인, 영상 파일 소스로 25프레임 처리 확인, 빌드 통과
+
 <!-- CODE_DETAILS_START -->
 
 ## 코드 상세 (파일명 클릭 시 전체 코드 펼침)
@@ -1548,6 +1561,10 @@
       "min": 0.2,
       "max": 0.7,
       "description": "COCO 사람 보강 최소 신뢰도. 기본 0.45로 오탐 억제. 사람이 0명일 때만 경량 모델(320px)로 보강"
+    },
+    "realtimeTiled": {
+      "value": false,
+      "description": "실시간 프레임을 4분할해 각각 추론 — 원거리·소형 객체 인식 향상, 지연 약 3~4배"
     },
     "analysisImgsz": {
       "value": 640,
@@ -2818,6 +2835,7 @@ export interface AppConfig {
     tracker: EnumOption<'nearest' | 'bytetrack' | 'botsort'>;
     trackBuffer: NumericOption;
     realtimeImgsz: NumericOption;
+    realtimeTiled: BoolOption;
     personBoost: BoolOption;
     personBoostMinConf: NumericOption;
     analysisImgsz: NumericOption;
@@ -5851,13 +5869,16 @@ export class RemoteDetector {
         })
         .sort((a: Detection, b: Detection) => b.confidence - a.confidence);
 
-      // 사람은 여러 명 허용. 차량/중장비는 같은 클래스 중복만 제거.
-      const usedVehicleLabels = new Set<string>();
+      // 사람·차량 모두 여러 개 허용. 동일 위치 중복만 IoU로 제거한다.
+      // (예전에는 '차' 클래스당 1대만 표시해 여러 대가 보이지 않았다)
+      let vehicleCount = 0;
       for (const det of candidates) {
-        if (!isPerson(det) && usedVehicleLabels.has(det.label)) continue;
         if (accepted.some((a) => iou(a.bbox, det.bbox) > this.nmsIoU)) continue;
-        if (accepted.length >= 16) break;
-        if (!isPerson(det)) usedVehicleLabels.add(det.label);
+        if (accepted.length >= 20) break;
+        if (!isPerson(det)) {
+          if (vehicleCount >= 10) continue;
+          vehicleCount += 1;
+        }
         accepted.push(det);
 
         const cx = det.bbox.x + det.bbox.w / 2;
@@ -7933,6 +7954,14 @@ input[type='range']::-webkit-slider-thumb {
 .forensics-images > div { display: flex; flex-direction: column; gap: 4px; }
 .forensics-images span { font-size: 10px; color: var(--text-dim); }
 .forensics-images img, .forensics-images canvas { width: 100%; border-radius: 6px; background: #050a14; }
+
+/* 실시간 스트림 미리보기 */
+.stream-preview { position: relative; margin-top: 12px; border-radius: 8px; overflow: hidden; background: #050a14; }
+.stream-preview img { display: block; width: 100%; max-height: 320px; object-fit: contain; }
+.stream-badge {
+  position: absolute; left: 8px; top: 8px; padding: 3px 7px; border-radius: 5px;
+  font: 700 10px var(--mono); background: var(--danger); color: #fff;
+}
 ```
 
 </details>
@@ -9779,6 +9808,8 @@ export default function StreamPredictionPanel() {
   const pushToast = useStore((s) => s.pushToast);
   const { event, connected } = useAnalysisStream();
   const [url, setUrl] = useState(config.streaming.rtspUrl.value);
+  const [sourceMode, setSourceMode] = useState<'rtsp' | 'webcam'>('rtsp');
+  const [webcamIndex, setWebcamIndex] = useState('0');
   const [streamStatus, setStreamStatus] = useState<{ running: boolean; frames: number; lastError: string | null } | null>(null);
   const [eventCount, setEventCount] = useState(0);
   const [runtime, setRuntime] = useState<{ broker?: { type: string; connected: boolean }; webrtcUrl?: string } | null>(null);
@@ -9802,12 +9833,28 @@ export default function StreamPredictionPanel() {
     return () => clearInterval(timer);
   }, [event?.timestamp]);
 
+  const sourceValue = sourceMode === 'webcam' ? `webcam:${webcamIndex}` : url;
+
+  const checkSource = async () => {
+    try {
+      const r = await fetch(`${backendBaseUrl()}/api/rtsp/check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: sourceValue }),
+      });
+      const j = await r.json();
+      pushToast(j.ok ? `연결 성공 · ${j.width}×${j.height} @ ${j.fps}fps` : `연결 실패: ${j.error ?? '알 수 없음'}`, j.ok ? 'success' : 'warning');
+    } catch (e) {
+      pushToast(`확인 실패: ${(e as Error).message}`, 'warning');
+    }
+  };
+
   const control = async (action: 'start' | 'stop') => {
     try {
       const res = await fetch(`${backendBaseUrl()}/api/stream/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: action === 'start' ? JSON.stringify({ rtspUrl: url }) : undefined,
+        body: action === 'start' ? JSON.stringify({ rtspUrl: sourceValue }) : undefined,
       });
       if (!res.ok) throw new Error('요청 실패');
       pushToast(action === 'start' ? 'RTSP 분석을 시작했습니다.' : 'RTSP 분석을 중지했습니다.', 'success');
@@ -9828,20 +9875,41 @@ export default function StreamPredictionPanel() {
         right={<span className={`chip ${connected ? 'accent' : ''}`}>{connected ? 'WS 연결' : 'WS 대기'}</span>}
         bodyClassName="card-pad"
       >
+        <div className="flex gap-2 wrap" style={{ marginBottom: 10 }}>
+          <button className={`ghost-btn ${sourceMode === 'rtsp' ? 'accent' : ''}`} onClick={() => setSourceMode('rtsp')}>RTSP 카메라</button>
+          <button className={`ghost-btn ${sourceMode === 'webcam' ? 'accent' : ''}`} onClick={() => setSourceMode('webcam')}>웹캠</button>
+        </div>
         <div className="field">
-          <div className="field-label"><span>RTSP 주소</span></div>
-          <input
-            className="ghost-btn full"
-            style={{ cursor: 'text', justifyContent: 'flex-start', color: 'var(--text)' }}
-            value={url}
-            placeholder="rtsp://user:pass@camera/stream"
-            onChange={(e) => setUrl(e.target.value)}
-          />
+          <div className="field-label"><span>{sourceMode === 'rtsp' ? 'RTSP 주소' : '웹캠 인덱스'}</span></div>
+          {sourceMode === 'rtsp' ? (
+            <input
+              className="ghost-btn full"
+              style={{ cursor: 'text', justifyContent: 'flex-start', color: 'var(--text)' }}
+              value={url}
+              placeholder="rtsp://user:pass@camera/stream"
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          ) : (
+            <input
+              className="ghost-btn full"
+              style={{ cursor: 'text', justifyContent: 'flex-start', color: 'var(--text)' }}
+              value={webcamIndex}
+              placeholder="0 (기본 웹캠)"
+              onChange={(e) => setWebcamIndex(e.target.value)}
+            />
+          )}
         </div>
         <div className="flex gap-2 wrap">
-          <button className="primary-btn" onClick={() => control('start')} disabled={!url || streamStatus?.running}><Radio size={14} /> 분석 시작</button>
+          <button className="ghost-btn" onClick={() => void checkSource()}><Activity size={14} /> 연결 확인</button>
+          <button className="primary-btn" onClick={() => control('start')} disabled={!sourceValue || streamStatus?.running}><Radio size={14} /> 분석 시작</button>
           <button className="ghost-btn" onClick={() => control('stop')} disabled={!streamStatus?.running}>분석 중지</button>
         </div>
+        {streamStatus?.running && (
+          <div className="stream-preview">
+            <img src={`${backendBaseUrl()}/api/stream/mjpeg`} alt="실시간 분석 영상" />
+            <span className="stream-badge">LIVE · {sourceValue}</span>
+          </div>
+        )}
         <div className="divider" />
         <div className="flex justify-between text-sm"><span className="dim">서버 상태</span><b className="mono">{streamStatus?.running ? 'RUNNING' : 'IDLE'}</b></div>
         <div className="flex justify-between text-sm mt-2"><span className="dim">처리 프레임</span><b className="mono">{streamStatus?.frames ?? 0}</b></div>
@@ -11813,6 +11881,12 @@ export default function SettingsPanel() {
           option={config.detection.realtimeImgsz as RangeOptionLike}
           onChange={(v) => setConfigSection('detection', 'realtimeImgsz', v)}
         />
+        <ToggleField
+          label="소형 객체 탐지 (4분할 추론)"
+          value={config.detection.realtimeTiled.value}
+          description={config.detection.realtimeTiled.description}
+          onChange={(v) => setConfigSection('detection', 'realtimeTiled', v)}
+        />
         <RangeField
           label="추적 버퍼 (가려짐 유지 프레임)"
           option={config.detection.trackBuffer as RangeOptionLike}
@@ -12899,6 +12973,7 @@ import numpy as np
 from PIL import Image
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from .analyzer import VideoAnalyzer
@@ -13044,12 +13119,18 @@ async def measure_frame(
         import time as _time
 
         # 실시간 경로는 설정된 단일 스케일로 추론하고 이벤트 루프를 막지 않도록 스레드에서 실행
-        realtime_imgsz = int(config.get("detection", {}).get("realtimeImgsz", {}).get("value", 960))
-        detections = await asyncio.to_thread(
-            yolo_detector.detect_image, image, threshold, realtime_imgsz, True,
-            bool(config.get("detection", {}).get("personBoost", {}).get("value", True)),
-            float(config.get("detection", {}).get("personBoostMinConf", {}).get("value", 0.3)),
-        )
+        det_cfg = config.get("detection", {})
+        realtime_imgsz = int(det_cfg.get("realtimeImgsz", {}).get("value", 320))
+        boost = bool(det_cfg.get("personBoost", {}).get("value", True))
+        min_conf = float(det_cfg.get("personBoostMinConf", {}).get("value", 0.45))
+        if det_cfg.get("realtimeTiled", {}).get("value", False):
+            detections = await asyncio.to_thread(
+                yolo_detector.detect_tiled, image, threshold, realtime_imgsz, boost, min_conf,
+            )
+        else:
+            detections = await asyncio.to_thread(
+                yolo_detector.detect_image, image, threshold, realtime_imgsz, True, boost, min_conf,
+            )
         t_detect = _time.perf_counter()
         disparity = None
         if depth and config.get("measurement", {}).get("depthEstimation", {}).get("value", False):
@@ -13265,6 +13346,14 @@ def stream_start(req: StreamRequest):
 @app.post("/api/stream/stop")
 def stream_stop():
     return stream.stop()
+
+
+@app.get("/api/stream/mjpeg")
+def stream_mjpeg():
+    """활성 스트림(웹캠/RTSP)의 분석 프레임을 MJPEG로 브라우저에 표시."""
+    if not stream.status().get("running"):
+        raise HTTPException(status_code=404, detail="스트림이 실행 중이 아닙니다.")
+    return StreamingResponse(stream.mjpeg_generator(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
 @app.get("/api/runtime")
@@ -13814,6 +13903,39 @@ def _plausible_person(d: dict[str, Any]) -> bool:
         and h >= w * 1.15
         and (y + h) >= 45
     )
+
+
+def detect_tiled(
+    image: np.ndarray,
+    threshold: float,
+    imgsz: int,
+    person_boost: bool,
+    min_conf: float,
+) -> list[dict[str, Any]]:
+    """프레임을 2x2로 나눠 각각 추론해 원거리·소형 객체를 보완한다."""
+    from . import preprocessing, resolution
+
+    h, w = image.shape[:2]
+    x_mid, y_mid = w // 2, h // 2
+    regions = [
+        (0, 0, x_mid, y_mid),
+        (x_mid, 0, w, y_mid),
+        (0, y_mid, x_mid, h),
+        (x_mid, y_mid, w, h),
+    ]
+    found: list[dict[str, Any]] = []
+    for x0, y0, x1, y1 in regions:
+        if x1 - x0 < 32 or y1 - y0 < 32:
+            continue
+        sub = image[y0:y1, x0:x1]
+        for d in detect_image(sub, threshold, imgsz, True, person_boost, min_conf):
+            b = dict(d.get("bbox") or {})
+            b["x"] = round((x0 + b.get("x", 0) / 100 * (x1 - x0)) / w * 100, 2)
+            b["y"] = round((y0 + b.get("y", 0) / 100 * (y1 - y0)) / h * 100, 2)
+            b["w"] = round(b.get("w", 0) / 100 * (x1 - x0) / w * 100, 2)
+            b["h"] = round(b.get("h", 0) / 100 * (y1 - y0) / h * 100, 2)
+            found.append({**d, "bbox": b})
+    return resolution._fuse(found, preprocessing.settings()["nmsIoU"]) if found else []
 
 
 def is_plausible_person(d: dict[str, Any]) -> bool:
@@ -15376,6 +15498,29 @@ from typing import Any
 _history: dict[str, deque[dict[str, Any]]] = {}
 _MAX_HISTORY = 60
 _MAX_AGE_SEC = 8.0
+# 같은 트랙·같은 유형 이벤트를 매 프레임 반복 발행하지 않기 위한 쿨다운
+_last_event: dict[str, float] = {}
+_EVENT_COOLDOWN_SEC = 5.0
+_MAX_EVENTS_PER_FRAME = 5
+
+_VEHICLE_TOKENS = ("차", "트럭", "버스", "car", "truck", "bus", "vehicle", "forklift", "지게차")
+
+
+def _is_vehicle(entry: dict[str, Any]) -> bool:
+    label = str(entry.get("label", "")).lower()
+    kind = str(entry.get("kind", "")).lower()
+    return kind == "vehicle" or any(t in label or t in kind for t in _VEHICLE_TOKENS)
+
+
+def _emit(events: list[dict[str, Any]], event: dict[str, Any], now: float) -> None:
+    if len(events) >= _MAX_EVENTS_PER_FRAME:
+        return
+    ids = event.get("trackIds") or ([event["trackId"]] if event.get("trackId") else [])
+    key = f"{event['type']}|{':'.join(sorted(str(i) for i in ids))}"
+    if now - _last_event.get(key, -1e9) < _EVENT_COOLDOWN_SEC:
+        return
+    _last_event[key] = now
+    events.append(event)
 
 _settings: dict[str, Any] = {
     "enabled": True,
@@ -15400,6 +15545,7 @@ def settings() -> dict[str, Any]:
 
 def reset() -> None:
     _history.clear()
+    _last_event.clear()
 
 
 def _record(track_id: str, x: float, y: float, w: float, h: float, label: str, now: float,
@@ -15456,6 +15602,9 @@ def analyze(
     # 1) 급정지: 최근 속도가 높았다가 현재 거의 정지
     for tid in ids:
         q = _history[tid]
+        # 급정지는 차량에만 적용 — 사람의 정지(춤·작업)를 사고로 오인하지 않는다
+        if not _is_vehicle(q[-1]):
+            continue
         if len(q) < _settings["minFrames"]:
             continue
         vx, vy = _speed(q)
@@ -15471,17 +15620,19 @@ def analyze(
                 (recent[i]["y"] - recent[i - 1]["y"]) / dt,
             ))
         if peak >= 12 and speed < _settings["stopSpeedThreshold"]:
-            events.append({
+            _emit(events, {
                 "type": "sudden_stop", "labelKo": "급정지 의심", "severity": "warning",
                 "trackId": tid, "confidence": min(0.95, 0.5 + peak / 100),
                 "evidence": [f"최고 속도 {peak:.1f}%/s → 현재 {speed:.1f}%/s"],
-            })
+            }, now)
 
     # 2) 충돌: 두 트랙 거리가 짧아지며 속도가 급감
     for i in range(len(ids)):
         for j in range(i + 1, len(ids)):
             a, b = _history[ids[i]], _history[ids[j]]
             if not a or not b:
+                continue
+            if not (_is_vehicle(a[-1]) and _is_vehicle(b[-1])):
                 continue
             if a[-1]["t"] != b[-1]["t"]:
                 continue
@@ -15499,12 +15650,12 @@ def analyze(
                 vax, vay = _speed(a)
                 vbx, vby = _speed(b)
                 if math.hypot(vax, vbx) + math.hypot(vbx, vby) < 12:
-                    events.append({
+                    _emit(events, {
                         "type": "collision", "labelKo": "차량 충돌 의심", "severity": "critical",
                         "trackIds": [ids[i], ids[j]], "confidence": min(0.95, 0.55 + drop * 0.4),
                         "evidence": [f"거리 {dist_before:.1f}% → {dist_now:.1f}% ({drop * 100:.0f}% 감소)",
                                      "충돌 후 두 객체 감속"],
-                    })
+                    }, now)
 
     # 3) 넘어짐/추락: 수직 하강 또는 자세 변화(종횡비 급변) + 정지
     for tid in ids:
@@ -15523,32 +15674,34 @@ def analyze(
         ar_last = window[-1]["w"] / max(1.0, window[-1]["h"])
         posture_change = ar_last - ar_first
         # 붕괴 현장처럼 갑자기 아래로 이동하거나 자세가 눕는 경우
-        fall_by_drop = y_drop >= _settings["fallDropPct"]
-        fall_by_posture = posture_change >= 0.35 and y_drop >= 2.0
+        # 낙상은 '눕는 자세 변화'가 핵심 증거. 단순 수직 이동(댄스·앉기)은 제외한다.
+        drop_threshold = max(float(_settings["fallDropPct"]), 12.0)
+        fall_by_posture = posture_change >= 0.30 and y_drop >= 4.0
+        fall_by_drop = y_drop >= 20.0 and posture_change >= 0.15
         if fall_by_drop or fall_by_posture:
-            still = abs(vy) < _settings["stopSpeedThreshold"] or y_drop >= _settings["fallDropPct"] * 1.5
+            still = abs(vy) < _settings["stopSpeedThreshold"] or y_drop >= drop_threshold * 1.5
             if still:
                 evidence = [f"수직 하강 {y_drop:.1f}%",
                             f"자세 변화(종횡비) {ar_first:.2f} → {ar_last:.2f}"]
                 if fall_by_posture and not fall_by_drop:
                     evidence.insert(0, "급격한 자세 변화(넘어짐) 감지")
-                events.append({
+                _emit(events, {
                     "type": "fall", "labelKo": "추락·넘어짐 의심", "severity": "critical",
                     "trackId": tid,
                     "confidence": min(0.95, 0.5 + max(y_drop / 40, posture_change)),
                     "evidence": evidence,
-                })
+                }, now)
 
     # 4) 위험 근접: 예측 경로가 가까운 상태가 일정 시간 지속
     proximity = _settings.get("proximitySec", 1.5)
     for p in predictions or []:
         if not p.get("danger") or not p.get("collisionWith"):
             continue
-        events.append({
+        _emit(events, {
             "type": "proximity", "labelKo": "위험 근접", "severity": "warning",
             "trackId": p.get("id"), "confidence": 0.6,
             "evidence": [f"예측 경로 충돌: {p.get('collisionWith')}"],
-        })
+        }, now)
 
     # 5) 지게차-작업자 충돌 위험: 두 객체가 급격히 가까워지고 감속
     for i in range(len(ids)):
@@ -15570,13 +15723,13 @@ def analyze(
             d_before = math.hypot(wa[0]["x"] - wb[0]["x"], wa[0]["y"] - wb[0]["y"])
             d_now = math.hypot(la["x"] - lb["x"], la["y"] - lb["y"])
             if d_before > 1 and d_now < d_before * 0.5 and d_now < 12:
-                events.append({
+                _emit(events, {
                     "type": "forklift_worker", "labelKo": "지게차-작업자 충돌 의심",
                     "severity": "critical", "trackIds": [ids[i], ids[j]],
                     "confidence": min(0.95, 0.6 + (1 - d_now / d_before) * 0.35),
                     "evidence": [f"지게차-작업자 거리 {d_before:.1f}% → {d_now:.1f}%",
                                  "상호 접근 후 감속"],
-                })
+                }, now)
 
     # 6) 추돌 위험: 같은 방향으로 주행하던 후방 객체가 급격히 접근
     for i in range(len(ids)):
@@ -15584,6 +15737,9 @@ def analyze(
             a, b = _history[ids[i]], _history[ids[j]]
             la, lb = a[-1], b[-1]
             if la["t"] != lb["t"] or len(a) < 3 or len(b) < 3:
+                continue
+            # 추돌은 차량끼리만 판단 (사람의 보행 접근은 사고가 아님)
+            if not (_is_vehicle(la) and _is_vehicle(lb)):
                 continue
             vax, vay = _speed(a)
             vbx, vby = _speed(b)
@@ -15596,12 +15752,12 @@ def analyze(
             dy = abs(la["y"] - lb["y"])
             d_now = math.hypot(la["x"] - lb["x"], la["y"] - lb["y"])
             if dy < 8 and d_now < 15 and math.hypot(vax, vay) > 6:
-                events.append({
+                _emit(events, {
                     "type": "rear_end", "labelKo": "추돌 위험", "severity": "warning",
                     "trackIds": [ids[i], ids[j]], "confidence": 0.62,
                     "evidence": [f"동일 차선 후방 접근 {d_now:.1f}%",
                                  f"선행 객체 속도 {math.hypot(vbx, vby):.1f}%/s"],
-                })
+                }, now)
 
     return events
 ```
@@ -16177,6 +16333,29 @@ from typing import Any
 _history: dict[str, deque[dict[str, Any]]] = {}
 _MAX_HISTORY = 60
 _MAX_AGE_SEC = 8.0
+# 같은 트랙·같은 유형 이벤트를 매 프레임 반복 발행하지 않기 위한 쿨다운
+_last_event: dict[str, float] = {}
+_EVENT_COOLDOWN_SEC = 5.0
+_MAX_EVENTS_PER_FRAME = 5
+
+_VEHICLE_TOKENS = ("차", "트럭", "버스", "car", "truck", "bus", "vehicle", "forklift", "지게차")
+
+
+def _is_vehicle(entry: dict[str, Any]) -> bool:
+    label = str(entry.get("label", "")).lower()
+    kind = str(entry.get("kind", "")).lower()
+    return kind == "vehicle" or any(t in label or t in kind for t in _VEHICLE_TOKENS)
+
+
+def _emit(events: list[dict[str, Any]], event: dict[str, Any], now: float) -> None:
+    if len(events) >= _MAX_EVENTS_PER_FRAME:
+        return
+    ids = event.get("trackIds") or ([event["trackId"]] if event.get("trackId") else [])
+    key = f"{event['type']}|{':'.join(sorted(str(i) for i in ids))}"
+    if now - _last_event.get(key, -1e9) < _EVENT_COOLDOWN_SEC:
+        return
+    _last_event[key] = now
+    events.append(event)
 
 _settings: dict[str, Any] = {
     "enabled": True,
@@ -16201,6 +16380,7 @@ def settings() -> dict[str, Any]:
 
 def reset() -> None:
     _history.clear()
+    _last_event.clear()
 
 
 def _record(track_id: str, x: float, y: float, w: float, h: float, label: str, now: float,
@@ -16257,6 +16437,9 @@ def analyze(
     # 1) 급정지: 최근 속도가 높았다가 현재 거의 정지
     for tid in ids:
         q = _history[tid]
+        # 급정지는 차량에만 적용 — 사람의 정지(춤·작업)를 사고로 오인하지 않는다
+        if not _is_vehicle(q[-1]):
+            continue
         if len(q) < _settings["minFrames"]:
             continue
         vx, vy = _speed(q)
@@ -16272,17 +16455,19 @@ def analyze(
                 (recent[i]["y"] - recent[i - 1]["y"]) / dt,
             ))
         if peak >= 12 and speed < _settings["stopSpeedThreshold"]:
-            events.append({
+            _emit(events, {
                 "type": "sudden_stop", "labelKo": "급정지 의심", "severity": "warning",
                 "trackId": tid, "confidence": min(0.95, 0.5 + peak / 100),
                 "evidence": [f"최고 속도 {peak:.1f}%/s → 현재 {speed:.1f}%/s"],
-            })
+            }, now)
 
     # 2) 충돌: 두 트랙 거리가 짧아지며 속도가 급감
     for i in range(len(ids)):
         for j in range(i + 1, len(ids)):
             a, b = _history[ids[i]], _history[ids[j]]
             if not a or not b:
+                continue
+            if not (_is_vehicle(a[-1]) and _is_vehicle(b[-1])):
                 continue
             if a[-1]["t"] != b[-1]["t"]:
                 continue
@@ -16300,12 +16485,12 @@ def analyze(
                 vax, vay = _speed(a)
                 vbx, vby = _speed(b)
                 if math.hypot(vax, vbx) + math.hypot(vbx, vby) < 12:
-                    events.append({
+                    _emit(events, {
                         "type": "collision", "labelKo": "차량 충돌 의심", "severity": "critical",
                         "trackIds": [ids[i], ids[j]], "confidence": min(0.95, 0.55 + drop * 0.4),
                         "evidence": [f"거리 {dist_before:.1f}% → {dist_now:.1f}% ({drop * 100:.0f}% 감소)",
                                      "충돌 후 두 객체 감속"],
-                    })
+                    }, now)
 
     # 3) 넘어짐/추락: 수직 하강 또는 자세 변화(종횡비 급변) + 정지
     for tid in ids:
@@ -16324,32 +16509,34 @@ def analyze(
         ar_last = window[-1]["w"] / max(1.0, window[-1]["h"])
         posture_change = ar_last - ar_first
         # 붕괴 현장처럼 갑자기 아래로 이동하거나 자세가 눕는 경우
-        fall_by_drop = y_drop >= _settings["fallDropPct"]
-        fall_by_posture = posture_change >= 0.35 and y_drop >= 2.0
+        # 낙상은 '눕는 자세 변화'가 핵심 증거. 단순 수직 이동(댄스·앉기)은 제외한다.
+        drop_threshold = max(float(_settings["fallDropPct"]), 12.0)
+        fall_by_posture = posture_change >= 0.30 and y_drop >= 4.0
+        fall_by_drop = y_drop >= 20.0 and posture_change >= 0.15
         if fall_by_drop or fall_by_posture:
-            still = abs(vy) < _settings["stopSpeedThreshold"] or y_drop >= _settings["fallDropPct"] * 1.5
+            still = abs(vy) < _settings["stopSpeedThreshold"] or y_drop >= drop_threshold * 1.5
             if still:
                 evidence = [f"수직 하강 {y_drop:.1f}%",
                             f"자세 변화(종횡비) {ar_first:.2f} → {ar_last:.2f}"]
                 if fall_by_posture and not fall_by_drop:
                     evidence.insert(0, "급격한 자세 변화(넘어짐) 감지")
-                events.append({
+                _emit(events, {
                     "type": "fall", "labelKo": "추락·넘어짐 의심", "severity": "critical",
                     "trackId": tid,
                     "confidence": min(0.95, 0.5 + max(y_drop / 40, posture_change)),
                     "evidence": evidence,
-                })
+                }, now)
 
     # 4) 위험 근접: 예측 경로가 가까운 상태가 일정 시간 지속
     proximity = _settings.get("proximitySec", 1.5)
     for p in predictions or []:
         if not p.get("danger") or not p.get("collisionWith"):
             continue
-        events.append({
+        _emit(events, {
             "type": "proximity", "labelKo": "위험 근접", "severity": "warning",
             "trackId": p.get("id"), "confidence": 0.6,
             "evidence": [f"예측 경로 충돌: {p.get('collisionWith')}"],
-        })
+        }, now)
 
     # 5) 지게차-작업자 충돌 위험: 두 객체가 급격히 가까워지고 감속
     for i in range(len(ids)):
@@ -16371,13 +16558,13 @@ def analyze(
             d_before = math.hypot(wa[0]["x"] - wb[0]["x"], wa[0]["y"] - wb[0]["y"])
             d_now = math.hypot(la["x"] - lb["x"], la["y"] - lb["y"])
             if d_before > 1 and d_now < d_before * 0.5 and d_now < 12:
-                events.append({
+                _emit(events, {
                     "type": "forklift_worker", "labelKo": "지게차-작업자 충돌 의심",
                     "severity": "critical", "trackIds": [ids[i], ids[j]],
                     "confidence": min(0.95, 0.6 + (1 - d_now / d_before) * 0.35),
                     "evidence": [f"지게차-작업자 거리 {d_before:.1f}% → {d_now:.1f}%",
                                  "상호 접근 후 감속"],
-                })
+                }, now)
 
     # 6) 추돌 위험: 같은 방향으로 주행하던 후방 객체가 급격히 접근
     for i in range(len(ids)):
@@ -16385,6 +16572,9 @@ def analyze(
             a, b = _history[ids[i]], _history[ids[j]]
             la, lb = a[-1], b[-1]
             if la["t"] != lb["t"] or len(a) < 3 or len(b) < 3:
+                continue
+            # 추돌은 차량끼리만 판단 (사람의 보행 접근은 사고가 아님)
+            if not (_is_vehicle(la) and _is_vehicle(lb)):
                 continue
             vax, vay = _speed(a)
             vbx, vby = _speed(b)
@@ -16397,12 +16587,12 @@ def analyze(
             dy = abs(la["y"] - lb["y"])
             d_now = math.hypot(la["x"] - lb["x"], la["y"] - lb["y"])
             if dy < 8 and d_now < 15 and math.hypot(vax, vay) > 6:
-                events.append({
+                _emit(events, {
                     "type": "rear_end", "labelKo": "추돌 위험", "severity": "warning",
                     "trackIds": [ids[i], ids[j]], "confidence": 0.62,
                     "evidence": [f"동일 차선 후방 접근 {d_now:.1f}%",
                                  f"선행 객체 속도 {math.hypot(vbx, vby):.1f}%/s"],
-                })
+                }, now)
 
     return events
 ```
@@ -17392,20 +17582,42 @@ from typing import Any
 import cv2
 import numpy as np
 
-from . import events, event_store, prediction, yolo_detector
+from . import events, event_store, prediction, yolo_detector, accident_analyzer, safety
 
 CLIP_DIR = Path(__file__).resolve().parents[2] / ".data" / "clips"
 CLIP_DIR.mkdir(parents=True, exist_ok=True)
 
 _state: dict[str, Any] = {"running": False, "url": "", "frames": 0, "lastError": None}
 _capture = None
+_last_jpeg: bytes | None = None
 _thread = None
 _stop = threading.Event()
 
 
+def _open_capture(url: str):
+    """RTSP 주소 또는 webcam:0 / 0 형태의 웹캠 인덱스를 지원."""
+    s = str(url).strip()
+    if s.lower().startswith("webcam:"):
+        return cv2.VideoCapture(int(s.split(":", 1)[1] or 0))
+    if s.isdigit():
+        return cv2.VideoCapture(int(s))
+    return cv2.VideoCapture(s)
+
+
+def mjpeg_generator():
+    """마지막 분석 프레임을 MJPEG로 브라우저에 푸시한다. 스트림이 없으면 종료."""
+    global _last_jpeg
+    while _state["running"]:
+        frame = _last_jpeg
+        if frame is not None:
+            yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
+        time.sleep(0.1)
+
+
 def _worker(url: str, config: dict[str, Any]) -> None:
-    global _capture, _state
-    cap = cv2.VideoCapture(url)
+    global _capture, _state, _last_jpeg
+    accident_analyzer.reset()
+    cap = _open_capture(url)
     _capture = cap
     if not cap.isOpened():
         _state.update({"running": False, "lastError": "cannot open stream"})
@@ -17434,13 +17646,22 @@ def _worker(url: str, config: dict[str, Any]) -> None:
             _state["lastError"] = str(exc)
             idx += 1
             continue
+        ok_jpg, jpg = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        if ok_jpg:
+            _last_jpeg = jpg.tobytes()
         preds = prediction.update_and_predict(dets, roi, horizon) if config.get("prediction", {}).get("enabled", {}).get("value", True) else []
+        safety_events, context = safety.analyze(dets)
+        accident_events = accident_analyzer.analyze(dets, preds)
         event = {
             "type": "stream_frame",
             "source": url,
             "detections": dets,
             "predictions": preds,
-            "danger": any(p.get("danger") for p in preds),
+            "safetyEvents": safety_events,
+            "accidentEvents": accident_events,
+            "contextDescription": context,
+            "danger": any(p.get("danger") for p in preds)
+                      or any(e.get("severity") == "critical" for e in accident_events),
             "timestamp": time.time(),
         }
         events.publish_sync(event)

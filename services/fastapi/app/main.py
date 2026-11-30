@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from .analyzer import VideoAnalyzer
@@ -156,12 +157,18 @@ async def measure_frame(
         import time as _time
 
         # 실시간 경로는 설정된 단일 스케일로 추론하고 이벤트 루프를 막지 않도록 스레드에서 실행
-        realtime_imgsz = int(config.get("detection", {}).get("realtimeImgsz", {}).get("value", 960))
-        detections = await asyncio.to_thread(
-            yolo_detector.detect_image, image, threshold, realtime_imgsz, True,
-            bool(config.get("detection", {}).get("personBoost", {}).get("value", True)),
-            float(config.get("detection", {}).get("personBoostMinConf", {}).get("value", 0.3)),
-        )
+        det_cfg = config.get("detection", {})
+        realtime_imgsz = int(det_cfg.get("realtimeImgsz", {}).get("value", 320))
+        boost = bool(det_cfg.get("personBoost", {}).get("value", True))
+        min_conf = float(det_cfg.get("personBoostMinConf", {}).get("value", 0.45))
+        if det_cfg.get("realtimeTiled", {}).get("value", False):
+            detections = await asyncio.to_thread(
+                yolo_detector.detect_tiled, image, threshold, realtime_imgsz, boost, min_conf,
+            )
+        else:
+            detections = await asyncio.to_thread(
+                yolo_detector.detect_image, image, threshold, realtime_imgsz, True, boost, min_conf,
+            )
         t_detect = _time.perf_counter()
         disparity = None
         if depth and config.get("measurement", {}).get("depthEstimation", {}).get("value", False):
@@ -377,6 +384,14 @@ def stream_start(req: StreamRequest):
 @app.post("/api/stream/stop")
 def stream_stop():
     return stream.stop()
+
+
+@app.get("/api/stream/mjpeg")
+def stream_mjpeg():
+    """활성 스트림(웹캠/RTSP)의 분석 프레임을 MJPEG로 브라우저에 표시."""
+    if not stream.status().get("running"):
+        raise HTTPException(status_code=404, detail="스트림이 실행 중이 아닙니다.")
+    return StreamingResponse(stream.mjpeg_generator(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
 @app.get("/api/runtime")
