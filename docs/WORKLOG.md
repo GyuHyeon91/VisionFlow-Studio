@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~111단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~112단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1367,6 +1367,14 @@
 | 외부 제출자료 | **[추가]** | `전체기능_데이터출력_검증.md` — 18개 API·16개 탭·데이터 채움 상태·발견 문제와 조치 기록 |
 
 **검증**: 18개 API 모두 200, 16개 탭 렌더·콘솔 오류 0건, 영상 업로드 후 주요 탭 빈 상태 0건, 사물 측정 96행 출력, 빌드 통과
+
+## 112단계 — 붕괴 잔해 사람 오탐 제거 (오프라인 분석 경로)
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `yolo_detector.py` | **[추가]** | `_valid_analysis_detection()` — 영상 분석 결과 저장 전 사람 신뢰도 0.45·형태 검증 적용. 두 추론 경로(순차 디코딩/seek) 모두에 반영 |
+
+**검증**: 개구부 추락 영상 재분석 결과 잔해를 사람으로 잡던 34% 박스 제거 → 사람 0건. 창고 영상에서는 실제 사람 0.6 감지 유지
 
 <!-- CODE_DETAILS_START -->
 
@@ -14118,6 +14126,13 @@ def is_plausible_person(d: dict[str, Any]) -> bool:
     return _plausible_person(d)
 
 
+def _valid_analysis_detection(d: dict[str, Any]) -> bool:
+    """영상 분석 결과에 남길 감지인지 검증 (잔해·기계를 사람으로 표시하지 않음)."""
+    if d.get("kind") == "person":
+        return d.get("confidence", 0) >= 0.45 and _plausible_person(d)
+    return True
+
+
 def _boost_people(
     image: np.ndarray,
     results: list[dict[str, Any]],
@@ -14500,6 +14515,8 @@ def analyze_video_bytes(
                         "confidence": round(float(box.conf.item()), 3),
                         "bbox": _to_percent(box.xyxy[0].tolist(), width, height),
                     }
+                    if not _valid_analysis_detection(det):
+                        continue
                     tid = f"Y{track_id}"
                     if tid not in tracks:
                         tracks[tid] = {
@@ -14549,7 +14566,8 @@ def analyze_video_bytes(
                 break
             t = round(t, 2)
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            for det in detect_image(rgb, threshold, imgsz=analysis_imgsz):
+            for det in [d for d in detect_image(rgb, threshold, imgsz=analysis_imgsz)
+                        if _valid_analysis_detection(d)]:
                 cx = det["bbox"]["x"] + det["bbox"]["w"] / 2
                 cy = det["bbox"]["y"] + det["bbox"]["h"] / 2
                 best_id, best_dist = None, float("inf")

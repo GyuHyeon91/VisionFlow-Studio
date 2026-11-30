@@ -247,6 +247,13 @@ def is_plausible_person(d: dict[str, Any]) -> bool:
     return _plausible_person(d)
 
 
+def _valid_analysis_detection(d: dict[str, Any]) -> bool:
+    """영상 분석 결과에 남길 감지인지 검증 (잔해·기계를 사람으로 표시하지 않음)."""
+    if d.get("kind") == "person":
+        return d.get("confidence", 0) >= 0.45 and _plausible_person(d)
+    return True
+
+
 def _boost_people(
     image: np.ndarray,
     results: list[dict[str, Any]],
@@ -629,6 +636,8 @@ def analyze_video_bytes(
                         "confidence": round(float(box.conf.item()), 3),
                         "bbox": _to_percent(box.xyxy[0].tolist(), width, height),
                     }
+                    if not _valid_analysis_detection(det):
+                        continue
                     tid = f"Y{track_id}"
                     if tid not in tracks:
                         tracks[tid] = {
@@ -678,7 +687,8 @@ def analyze_video_bytes(
                 break
             t = round(t, 2)
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            for det in detect_image(rgb, threshold, imgsz=analysis_imgsz):
+            for det in [d for d in detect_image(rgb, threshold, imgsz=analysis_imgsz)
+                        if _valid_analysis_detection(d)]:
                 cx = det["bbox"]["x"] + det["bbox"]["w"] / 2
                 cy = det["bbox"]["y"] + det["bbox"]["h"] / 2
                 best_id, best_dist = None, float("inf")
