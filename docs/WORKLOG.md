@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~110단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~111단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1358,6 +1358,15 @@
 | remoteDetector | **[수정]** | 사람 표시 최소 신뢰도 0.45, 최대 면적 30% |
 
 **검증**: HTTP `/api/detect-frame`으로 창고 영상 9개 시점 확인 — 실제 사람 감지(0.6) 유지, 빌드 통과
+
+## 111단계 — 전체 기능 데이터 출력 검증
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `ObjectMeasurementPanel.tsx` | **[수정]** | 실시간 측정값이 없으면 실제 오프라인 분석 감지 결과로 상대 크기·면적·종횡비 계산 폴백. 면적 비율 계산 오류(/10 → /100) 수정 |
+| 외부 제출자료 | **[추가]** | `전체기능_데이터출력_검증.md` — 18개 API·16개 탭·데이터 채움 상태·발견 문제와 조치 기록 |
+
+**검증**: 18개 API 모두 200, 16개 탭 렌더·콘솔 오류 0건, 영상 업로드 후 주요 탭 빈 상태 0건, 사물 측정 96행 출력, 빌드 통과
 
 <!-- CODE_DETAILS_START -->
 
@@ -9650,8 +9659,10 @@ export default function ModelTrainingPanel() {
 <summary><code>apps/web-react/src/components/panels/ObjectMeasurementPanel.tsx</code></summary>
 
 ```tsx
+import { useMemo } from 'react';
 import { Ruler, UploadCloud } from 'lucide-react';
 import { useStore } from '@/store/useStore';
+import type { ObjectMeasurement } from '@/types';
 import DataCard from './DataCard';
 import MetricCard from '@/components/visualizations/MetricCard';
 
@@ -9672,8 +9683,43 @@ function NoData() {
 }
 
 export default function ObjectMeasurementPanel() {
-  const items = useStore((s) => s.measurements);
+  const liveItems = useStore((s) => s.measurements);
+  const result = useStore((s) => s.result);
   const config = useStore((s) => s.config);
+  // 실시간 재생을 하지 못해 측정값이 없으면, 실제 오프라인 분석 감지 결과로 근사치를 계산한다.
+  const offlineItems = useMemo<ObjectMeasurement[]>(() => {
+    const ref = config.measurement.referenceObject.value;
+    const knownCm = config.measurement.knownWidthCm.value;
+    const dets = (result?.detections ?? []) as Array<{
+      label?: string; labelKo?: string; kind?: ObjectMeasurement['kind'];
+      confidence: number; bbox: ObjectMeasurement['bbox'];
+    }>;
+    return dets.map((d, i) => {
+      const b = d.bbox;
+      const w = b.w;
+      const h = b.h;
+      const aspect = w / Math.max(0.1, h);
+      const labelKo = d.labelKo || d.label || '객체';
+      const isRef = d.label === ref || labelKo === ref;
+      return {
+        label: labelKo,
+        kind: (d as { kind?: ObjectMeasurement['kind'] }).kind ?? 'object',
+        confidence: d.confidence ?? 0,
+        bbox: b,
+        widthPx: Math.round(w / 100 * 1280),
+        heightPx: Math.round(h / 100 * 720),
+        widthPercent: Math.round(w * 10) / 10,
+        heightPercent: Math.round(h * 10) / 10,
+        areaPercent: Math.round(w * h) / 100,
+        aspectRatio: Math.round(aspect * 100) / 100,
+        distanceM: null,
+        widthCm: isRef ? knownCm : null,
+        heightCm: isRef ? Math.round(knownCm / aspect) : null,
+        method: isRef ? 'reference-plane' : 'relative-only',
+      } as ObjectMeasurement;
+    });
+  }, [result, config]);
+  const items = liveItems.length ? liveItems : offlineItems;
   const avgDistance = items.filter((m) => m.distanceM).reduce((a, m) => a + (m.distanceM ?? 0), 0) / Math.max(1, items.filter((m) => m.distanceM).length);
   const maxWidth = Math.max(...items.map((m) => m.widthCm ?? 0), 0);
 

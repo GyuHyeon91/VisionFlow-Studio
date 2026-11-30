@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import { Ruler, UploadCloud } from 'lucide-react';
 import { useStore } from '@/store/useStore';
+import type { ObjectMeasurement } from '@/types';
 import DataCard from './DataCard';
 import MetricCard from '@/components/visualizations/MetricCard';
 
@@ -20,8 +22,43 @@ function NoData() {
 }
 
 export default function ObjectMeasurementPanel() {
-  const items = useStore((s) => s.measurements);
+  const liveItems = useStore((s) => s.measurements);
+  const result = useStore((s) => s.result);
   const config = useStore((s) => s.config);
+  // 실시간 재생을 하지 못해 측정값이 없으면, 실제 오프라인 분석 감지 결과로 근사치를 계산한다.
+  const offlineItems = useMemo<ObjectMeasurement[]>(() => {
+    const ref = config.measurement.referenceObject.value;
+    const knownCm = config.measurement.knownWidthCm.value;
+    const dets = (result?.detections ?? []) as Array<{
+      label?: string; labelKo?: string; kind?: ObjectMeasurement['kind'];
+      confidence: number; bbox: ObjectMeasurement['bbox'];
+    }>;
+    return dets.map((d, i) => {
+      const b = d.bbox;
+      const w = b.w;
+      const h = b.h;
+      const aspect = w / Math.max(0.1, h);
+      const labelKo = d.labelKo || d.label || '객체';
+      const isRef = d.label === ref || labelKo === ref;
+      return {
+        label: labelKo,
+        kind: (d as { kind?: ObjectMeasurement['kind'] }).kind ?? 'object',
+        confidence: d.confidence ?? 0,
+        bbox: b,
+        widthPx: Math.round(w / 100 * 1280),
+        heightPx: Math.round(h / 100 * 720),
+        widthPercent: Math.round(w * 10) / 10,
+        heightPercent: Math.round(h * 10) / 10,
+        areaPercent: Math.round(w * h) / 100,
+        aspectRatio: Math.round(aspect * 100) / 100,
+        distanceM: null,
+        widthCm: isRef ? knownCm : null,
+        heightCm: isRef ? Math.round(knownCm / aspect) : null,
+        method: isRef ? 'reference-plane' : 'relative-only',
+      } as ObjectMeasurement;
+    });
+  }, [result, config]);
+  const items = liveItems.length ? liveItems : offlineItems;
   const avgDistance = items.filter((m) => m.distanceM).reduce((a, m) => a + (m.distanceM ?? 0), 0) / Math.max(1, items.filter((m) => m.distanceM).length);
   const maxWidth = Math.max(...items.map((m) => m.widthCm ?? 0), 0);
 
