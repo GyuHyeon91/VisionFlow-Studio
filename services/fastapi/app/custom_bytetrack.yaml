@@ -1,9 +1,8 @@
-# VisionFlow Studio용 ByteTrack 설정
-# 객체가 잠시 가려져도 ID를 유지하도록 버퍼를 늘리고 낮은 신뢰도 탐지를 연결에 활용
+# VisionFlow Studio용 ByteTrack 설정 (속도·오탐 억제 중심)
 tracker_type: bytetrack
-track_high_thresh: 0.25
-track_low_thresh: 0.10
-new_track_thresh: 0.25
-track_buffer: 45
-match_thresh: 0.8
+track_high_thresh: 0.35
+track_low_thresh: 0.15
+new_track_thresh: 0.35
+track_buffer: 25
+match_thresh: 0.7
 fuse_score: true

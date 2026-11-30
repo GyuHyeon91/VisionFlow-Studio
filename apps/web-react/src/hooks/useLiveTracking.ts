@@ -42,12 +42,27 @@ export function useLiveTracking(
         liveConfig.preprocessing.nmsIoU.value,
       );
       // 사용자가 오탐 신고한 영역을 불러와 즉시 차단
-      void fetch(`${backendBaseUrl()}/api/feedback/zones`)
-        .then((r) => r.json())
-        .then((j: { zones?: Array<{ bbox: { x: number; y: number; w: number; h: number } }> }) => {
-          detector.setBlockedZones((j.zones ?? []).map((z) => z.bbox));
-        })
-        .catch(() => {});
+      const loadZones = async () => {
+        const toBox = (poly: number[][]) => {
+          const xs = poly.map((p) => p[0]);
+          const ys = poly.map((p) => p[1]);
+          const x = Math.min(...xs);
+          const y = Math.min(...ys);
+          return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+        };
+        try {
+          const [fb, roi] = await Promise.all([
+            fetch(`${backendBaseUrl()}/api/feedback/zones`).then((r) => r.json()),
+            fetch(`${backendBaseUrl()}/api/zones`).then((r) => r.json()),
+          ]);
+          const fromFeedback = (fb.zones ?? []).map((z: { bbox: { x: number; y: number; w: number; h: number } }) => z.bbox);
+          const fromRoi = (roi.zones ?? [])
+            .filter((z: { enabled: boolean; polygon: number[][] }) => z.enabled && (z.polygon?.length ?? 0) >= 3)
+            .map((z: { polygon: number[][] }) => toBox(z.polygon));
+          detector.setBlockedZones([...fromFeedback, ...fromRoi]);
+        } catch { /* 오프라인이면 차단 구역 없이 계속 추적 */ }
+      };
+      void loadZones();
       detector.start();
       // 감지 주기(약 100~350ms)와 무관하게 RAF(약 60fps)로 위치를 예측 갱신해
       // 빠르게 움직이는 객체도 박스가 뒤처지지 않게 한다.

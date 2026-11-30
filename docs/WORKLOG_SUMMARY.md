@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~105단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~106단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1296,4 +1296,18 @@
 | `types/index.ts`, `useStore.ts` | **[수정]** | `alerts`/`ppeClasses` 타입, `control`/`forensics` 탭, 설정 섹션 확장 |
 
 **검증**: 빌드 통과, 16개 탭 렌더·콘솔 오류 0건, `/api/zones` POST/DELETE 200, 웹·API 200
+
+## 106단계 — 추적 속도·오탐 개선
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `yolo_detector.py` | **[수정]** | 실시간(`fast`) 경로의 추가 스케일 추론 제거 — 프레임당 1회 추론 + 조건부 보강만 수행 |
+| `yolo_detector.py` | **[수정]** | 사람 보강을 경량 `yolov8n` 320px로 변경, 사람이 1명이라도 감지되면 보강 생략 (오탐·지연 동시 감소) |
+| `app.config.json` | **[수정]** | `realtimeImgsz` 640→320, `personBoostMinConf` 0.3→0.45 |
+| `main.py` | **[수정]** | `/api/detect-frame`이 하드코딩 640 대신 설정값 사용 |
+| `custom_bytetrack.yaml` | **[수정]** | high 0.35 / low 0.15 / new 0.35 / buffer 25 / match 0.7 — 오탐 트랙 단축 |
+| `useLiveTracking.ts` | **[수정]** | `/api/zones` ROI 폴리곤을 실시간 차단 영역으로 변환·적용 |
+| `openvino_detector.py` | **[수정]** | `runtime_info()`의 미정의 `_active` 오류 수정 |
+
+**측정**: 동일 프레임 HTTP `/api/detect-frame` 6회 — 웜업 후 **18~23ms/프레임**(기존 보강 640px 약 770ms), 검출 4건(사람 3·버스 1) 유지. 빌드 통과, `/api/runtime` 200
 

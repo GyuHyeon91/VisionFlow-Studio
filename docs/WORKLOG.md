@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~105단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~106단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1297,6 +1297,20 @@
 
 **검증**: 빌드 통과, 16개 탭 렌더·콘솔 오류 0건, `/api/zones` POST/DELETE 200, 웹·API 200
 
+## 106단계 — 추적 속도·오탐 개선
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `yolo_detector.py` | **[수정]** | 실시간(`fast`) 경로의 추가 스케일 추론 제거 — 프레임당 1회 추론 + 조건부 보강만 수행 |
+| `yolo_detector.py` | **[수정]** | 사람 보강을 경량 `yolov8n` 320px로 변경, 사람이 1명이라도 감지되면 보강 생략 (오탐·지연 동시 감소) |
+| `app.config.json` | **[수정]** | `realtimeImgsz` 640→320, `personBoostMinConf` 0.3→0.45 |
+| `main.py` | **[수정]** | `/api/detect-frame`이 하드코딩 640 대신 설정값 사용 |
+| `custom_bytetrack.yaml` | **[수정]** | high 0.35 / low 0.15 / new 0.35 / buffer 25 / match 0.7 — 오탐 트랙 단축 |
+| `useLiveTracking.ts` | **[수정]** | `/api/zones` ROI 폴리곤을 실시간 차단 영역으로 변환·적용 |
+| `openvino_detector.py` | **[수정]** | `runtime_info()`의 미정의 `_active` 오류 수정 |
+
+**측정**: 동일 프레임 HTTP `/api/detect-frame` 6회 — 웜업 후 **18~23ms/프레임**(기존 보강 640px 약 770ms), 검출 4건(사람 3·버스 1) 유지. 빌드 통과, `/api/runtime` 200
+
 <!-- CODE_DETAILS_START -->
 
 ## 코드 상세 (파일명 클릭 시 전체 코드 펼침)
@@ -1485,11 +1499,11 @@
       "description": "객체가 잠시 가려져도 ID를 유지하는 프레임 수"
     },
     "realtimeImgsz": {
-      "value": 640,
+      "value": 320,
       "min": 320,
       "max": 1280,
       "step": 160,
-      "description": "실시간 프레임 추론 입력 크기. 640 권장 (960은 정확도는 높지만 detect 600ms+로 추적 지연)"
+      "description": "실시간 프레임 추론 입력 크기. 320 기본(약 120ms) · 640은 정확도 우선(약 180ms). 실시간 경로는 추가 스케일 추론을 하지 않음"
     },
     "opticalFlow": {
       "value": false,
@@ -1519,10 +1533,10 @@
       "description": "COCO 사전학습 모델로 사람을 추가 감지. 커스텀 모델의 사람 감지 퇴화를 보완 (신뢰도 0.3 이상만 병합)"
     },
     "personBoostMinConf": {
-      "value": 0.3,
+      "value": 0.45,
       "min": 0.2,
       "max": 0.7,
-      "description": "COCO 사람 보강 시 최소 신뢰도. 낮추면 누락 감소, 높이면 오탐 감소"
+      "description": "COCO 사람 보강 최소 신뢰도. 기본 0.45로 오탐 억제. 사람이 0명일 때만 경량 모델(320px)로 보강"
     },
     "analysisImgsz": {
       "value": 640,
@@ -6529,12 +6543,27 @@ export function useLiveTracking(
         liveConfig.preprocessing.nmsIoU.value,
       );
       // 사용자가 오탐 신고한 영역을 불러와 즉시 차단
-      void fetch(`${backendBaseUrl()}/api/feedback/zones`)
-        .then((r) => r.json())
-        .then((j: { zones?: Array<{ bbox: { x: number; y: number; w: number; h: number } }> }) => {
-          detector.setBlockedZones((j.zones ?? []).map((z) => z.bbox));
-        })
-        .catch(() => {});
+      const loadZones = async () => {
+        const toBox = (poly: number[][]) => {
+          const xs = poly.map((p) => p[0]);
+          const ys = poly.map((p) => p[1]);
+          const x = Math.min(...xs);
+          const y = Math.min(...ys);
+          return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+        };
+        try {
+          const [fb, roi] = await Promise.all([
+            fetch(`${backendBaseUrl()}/api/feedback/zones`).then((r) => r.json()),
+            fetch(`${backendBaseUrl()}/api/zones`).then((r) => r.json()),
+          ]);
+          const fromFeedback = (fb.zones ?? []).map((z: { bbox: { x: number; y: number; w: number; h: number } }) => z.bbox);
+          const fromRoi = (roi.zones ?? [])
+            .filter((z: { enabled: boolean; polygon: number[][] }) => z.enabled && (z.polygon?.length ?? 0) >= 3)
+            .map((z: { polygon: number[][] }) => toBox(z.polygon));
+          detector.setBlockedZones([...fromFeedback, ...fromRoi]);
+        } catch { /* 오프라인이면 차단 구역 없이 계속 추적 */ }
+      };
+      void loadZones();
       detector.start();
       // 감지 주기(약 100~350ms)와 무관하게 RAF(약 60fps)로 위치를 예측 갱신해
       // 빠르게 움직이는 객체도 박스가 뒤처지지 않게 한다.
@@ -12838,6 +12867,7 @@ class VideoAnalyzer:
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
 import json
 from pathlib import Path
@@ -12947,8 +12977,9 @@ async def detect_frame(
         raise HTTPException(status_code=400, detail="empty frame")
     try:
         det_cfg = config.get("detection", {})
+        realtime_imgsz = int(det_cfg.get("realtimeImgsz", {}).get("value", 320))
         dets = yolo_detector.detect_image(
-            np.array(Image.open(io.BytesIO(data)).convert("RGB")), threshold, 640,
+            np.array(Image.open(io.BytesIO(data)).convert("RGB")), threshold, realtime_imgsz,
             True,
             bool(det_cfg.get("personBoost", {}).get("value", True)),
             float(det_cfg.get("personBoostMinConf", {}).get("value", 0.3)),
@@ -13321,6 +13352,88 @@ def delete_zone(zone_id: str):
     return {"deleted": zone_id, "zones": zones}
 
 
+# 보호구 클래스별 라벨 수집 현황 (실제 파일 수만 집계 — 없는 데이터는 0으로 표시)
+class RtspIn(BaseModel):
+    url: str
+
+
+class HazardIn(BaseModel):
+    image: str  # base64 JPEG
+
+
+@app.get("/api/ppe/status")
+def ppe_status():
+    ds_root = Path(__file__).resolve().parents[2] / ".models" / "datasets"
+    classes = ["helmet", "vest", "harness"]
+    out = {}
+    for cls in classes:
+        count = 0
+        for split in ("train", "val"):
+            d = ds_root / "ppe" / cls / split
+            if d.exists():
+                count += len([p for p in d.iterdir() if p.suffix.lower() in (".jpg", ".png", ".jpeg")])
+        out[cls] = count
+    return {
+        "classes": out,
+        "minRequired": 30,
+        "ready": all(v >= 30 for v in out.values()),
+        "note": "라벨 이미지가 없으면 판정하지 않습니다. 클립 라벨링 탭에서 데이터를 수집하세요.",
+    }
+
+
+@app.post("/api/rtsp/check")
+def rtsp_check(req: RtspIn):
+    """RTSP 주소를 실제로 열어 한 프레임을 읽어 연결 가능 여부를 확인한다."""
+    if not req.url.strip():
+        return {"ok": False, "error": "주소가 비어 있습니다."}
+    try:
+        import cv2
+        cap = cv2.VideoCapture(req.url)
+        ok = cap.isOpened()
+        if ok:
+            ok, _frame = cap.read()
+        info = {
+            "ok": bool(ok),
+            "width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) if ok else 0,
+            "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) if ok else 0,
+            "fps": round(float(cap.get(cv2.CAP_PROP_FPS)), 2) if ok else 0,
+        }
+        cap.release()
+        if not ok:
+            info["error"] = "프레임을 읽을 수 없습니다. 주소·인증·네트워크를 확인하세요."
+        return info
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@app.post("/api/hazard/frame")
+def hazard_frame(req: HazardIn):
+    """단일 프레임의 색상 징후 측정값만 반환한다(학습 모델 아님, 확률 없음)."""
+    try:
+        raw = base64.b64decode(req.image.split(",")[-1])
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        im.thumbnail((320, 320))
+        arr = np.asarray(im).astype(int)
+        r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+        total = max(1, r.size)
+        fire = float(((r > 180) & (g < 150) & (b < 110) & (r > g * 1.5)).sum() / total)
+        smoke = float((((abs(r - g) < 22) & (abs(g - b) < 22) & (r > 55) & (r < 205)).sum()) / total)
+        signals = []
+        if fire > 0.03:
+            signals.append("밝은 적·주황 영역 비율이 높음 — 화염 징후 의심")
+        if smoke > 0.30:
+            signals.append("회색 저채도 영역 비율이 높음 — 연기/먼지 징후 의심")
+        return {
+            "heuristic": True,
+            "fireRatio": round(fire, 4),
+            "smokeRatio": round(smoke, 4),
+            "signals": signals,
+            "note": "색상 기반 휴리스틱입니다. 실제 화재 판정은 전용 모델 학습이 필요합니다.",
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"frame decode failed: {exc}")
+
+
 @app.get("/api/data-catalog")
 def get_data_catalog():
     return data_catalog.catalog()
@@ -13637,24 +13750,11 @@ def detect_image(
 
                 fn = onnx_detector.detect
             if fast:
+                # 실시간 경로는 추가 스케일 추론을 하지 않는다 (프레임당 1~2회만 추론).
                 results = fn(image, threshold, imgsz=imgsz, model_path=_active_path, nms=nms)
                 if person_boost:
                     results = _boost_people(image, results, threshold, imgsz, nms, person_min_conf)
-                if len(results) >= 2:
-                    return results
-                # 단일 스케일에서 객체가 거의 없으면 다른 스케일을 추가 확인해
-                # 원거리·소형 객체 누락을 보완한다 (세션 캐시로 지연이 작음).
-                scales = resolution.settings().get("scales") or [320, 640]
-                combined: list[dict[str, Any]] = list(results)
-                for scale in scales:
-                    if int(scale) == int(imgsz):
-                        continue
-                    combined.extend(
-                        fn(image, threshold, imgsz=int(scale), model_path=_active_path, nms=nms)
-                    )
-                if person_boost:
-                    combined = _boost_people(image, combined, threshold, imgsz, nms, person_min_conf)
-                return resolution._fuse(combined, nms) if combined else results
+                return results
             return resolution.detect(image, fn, threshold, nms, _active_path)
         except Exception as exc:
             print(f"[{_runtime} fallback] {type(exc).__name__}: {exc}", flush=True)  # 실패 시 PyTorch 경로로 폴백
@@ -13695,16 +13795,19 @@ def _boost_people(
     """
     from . import onnx_detector, resolution
 
-    coco_path = MODEL_DIR / "yolov8s.pt"
+    # 경량 yolov8n을 고정 사용하고 320px로 추론해 실시간 지연을 줄인다.
+    coco_path = MODEL_DIR / "yolov8n.pt"
+    if not coco_path.exists():
+        coco_path = MODEL_DIR / "yolov8s.pt"
     if not coco_path.exists():
         return results
     try:
-        # 커스텀 모델이 사람을 2명 미만으로만 봤으면 COCO 모델로 보강
+        # 커스텀 모델이 사람을 1명이라도 봤으면 보강 생략 (오탐·지연 동시 감소)
         people_seen = sum(1 for d in results if d.get("kind") == "person")
-        if people_seen >= 2:
+        if people_seen >= 1:
             return results
         coco_dets = onnx_detector.detect(
-            image, threshold, imgsz=imgsz, model_path=str(coco_path), nms=nms
+            image, threshold, imgsz=min(320, int(imgsz)), model_path=str(coco_path), nms=nms
         )
         people = [
             d for d in coco_dets
@@ -14401,7 +14504,12 @@ def detect(image: np.ndarray, threshold: float = 0.5, imgsz: int = 320, model_pa
 
 
 def runtime_info() -> dict[str, Any]:
-    return {"active": _active, "device": "CPU", "backend": "OpenVINO"}
+    try:
+        import openvino as ov
+        active = bool(ov.Core().available_devices)
+    except Exception:
+        active = False
+    return {"active": active, "device": "CPU", "backend": "OpenVINO"}
 ```
 
 </details>

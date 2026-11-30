@@ -166,24 +166,11 @@ def detect_image(
 
                 fn = onnx_detector.detect
             if fast:
+                # 실시간 경로는 추가 스케일 추론을 하지 않는다 (프레임당 1~2회만 추론).
                 results = fn(image, threshold, imgsz=imgsz, model_path=_active_path, nms=nms)
                 if person_boost:
                     results = _boost_people(image, results, threshold, imgsz, nms, person_min_conf)
-                if len(results) >= 2:
-                    return results
-                # 단일 스케일에서 객체가 거의 없으면 다른 스케일을 추가 확인해
-                # 원거리·소형 객체 누락을 보완한다 (세션 캐시로 지연이 작음).
-                scales = resolution.settings().get("scales") or [320, 640]
-                combined: list[dict[str, Any]] = list(results)
-                for scale in scales:
-                    if int(scale) == int(imgsz):
-                        continue
-                    combined.extend(
-                        fn(image, threshold, imgsz=int(scale), model_path=_active_path, nms=nms)
-                    )
-                if person_boost:
-                    combined = _boost_people(image, combined, threshold, imgsz, nms, person_min_conf)
-                return resolution._fuse(combined, nms) if combined else results
+                return results
             return resolution.detect(image, fn, threshold, nms, _active_path)
         except Exception as exc:
             print(f"[{_runtime} fallback] {type(exc).__name__}: {exc}", flush=True)  # 실패 시 PyTorch 경로로 폴백
@@ -224,16 +211,19 @@ def _boost_people(
     """
     from . import onnx_detector, resolution
 
-    coco_path = MODEL_DIR / "yolov8s.pt"
+    # 경량 yolov8n을 고정 사용하고 320px로 추론해 실시간 지연을 줄인다.
+    coco_path = MODEL_DIR / "yolov8n.pt"
+    if not coco_path.exists():
+        coco_path = MODEL_DIR / "yolov8s.pt"
     if not coco_path.exists():
         return results
     try:
-        # 커스텀 모델이 사람을 2명 미만으로만 봤으면 COCO 모델로 보강
+        # 커스텀 모델이 사람을 1명이라도 봤으면 보강 생략 (오탐·지연 동시 감소)
         people_seen = sum(1 for d in results if d.get("kind") == "person")
-        if people_seen >= 2:
+        if people_seen >= 1:
             return results
         coco_dets = onnx_detector.detect(
-            image, threshold, imgsz=imgsz, model_path=str(coco_path), nms=nms
+            image, threshold, imgsz=min(320, int(imgsz)), model_path=str(coco_path), nms=nms
         )
         people = [
             d for d in coco_dets

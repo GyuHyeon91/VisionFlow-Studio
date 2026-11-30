@@ -78,4 +78,9 @@ def detect(image: np.ndarray, threshold: float = 0.5, imgsz: int = 320, model_pa
 
 
 def runtime_info() -> dict[str, Any]:
-    return {"active": _active, "device": "CPU", "backend": "OpenVINO"}
+    try:
+        import openvino as ov
+        active = bool(ov.Core().available_devices)
+    except Exception:
+        active = False
+    return {"active": active, "device": "CPU", "backend": "OpenVINO"}

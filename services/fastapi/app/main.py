@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
 import json
 from pathlib import Path
@@ -111,8 +112,9 @@ async def detect_frame(
         raise HTTPException(status_code=400, detail="empty frame")
     try:
         det_cfg = config.get("detection", {})
+        realtime_imgsz = int(det_cfg.get("realtimeImgsz", {}).get("value", 320))
         dets = yolo_detector.detect_image(
-            np.array(Image.open(io.BytesIO(data)).convert("RGB")), threshold, 640,
+            np.array(Image.open(io.BytesIO(data)).convert("RGB")), threshold, realtime_imgsz,
             True,
             bool(det_cfg.get("personBoost", {}).get("value", True)),
             float(det_cfg.get("personBoostMinConf", {}).get("value", 0.3)),
@@ -483,6 +485,88 @@ def delete_zone(zone_id: str):
     zones = [z for z in _load_zones() if z.get("id") != zone_id]
     ZONES_FILE.write_text(json.dumps(zones, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"deleted": zone_id, "zones": zones}
+
+
+# 보호구 클래스별 라벨 수집 현황 (실제 파일 수만 집계 — 없는 데이터는 0으로 표시)
+class RtspIn(BaseModel):
+    url: str
+
+
+class HazardIn(BaseModel):
+    image: str  # base64 JPEG
+
+
+@app.get("/api/ppe/status")
+def ppe_status():
+    ds_root = Path(__file__).resolve().parents[2] / ".models" / "datasets"
+    classes = ["helmet", "vest", "harness"]
+    out = {}
+    for cls in classes:
+        count = 0
+        for split in ("train", "val"):
+            d = ds_root / "ppe" / cls / split
+            if d.exists():
+                count += len([p for p in d.iterdir() if p.suffix.lower() in (".jpg", ".png", ".jpeg")])
+        out[cls] = count
+    return {
+        "classes": out,
+        "minRequired": 30,
+        "ready": all(v >= 30 for v in out.values()),
+        "note": "라벨 이미지가 없으면 판정하지 않습니다. 클립 라벨링 탭에서 데이터를 수집하세요.",
+    }
+
+
+@app.post("/api/rtsp/check")
+def rtsp_check(req: RtspIn):
+    """RTSP 주소를 실제로 열어 한 프레임을 읽어 연결 가능 여부를 확인한다."""
+    if not req.url.strip():
+        return {"ok": False, "error": "주소가 비어 있습니다."}
+    try:
+        import cv2
+        cap = cv2.VideoCapture(req.url)
+        ok = cap.isOpened()
+        if ok:
+            ok, _frame = cap.read()
+        info = {
+            "ok": bool(ok),
+            "width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) if ok else 0,
+            "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) if ok else 0,
+            "fps": round(float(cap.get(cv2.CAP_PROP_FPS)), 2) if ok else 0,
+        }
+        cap.release()
+        if not ok:
+            info["error"] = "프레임을 읽을 수 없습니다. 주소·인증·네트워크를 확인하세요."
+        return info
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@app.post("/api/hazard/frame")
+def hazard_frame(req: HazardIn):
+    """단일 프레임의 색상 징후 측정값만 반환한다(학습 모델 아님, 확률 없음)."""
+    try:
+        raw = base64.b64decode(req.image.split(",")[-1])
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        im.thumbnail((320, 320))
+        arr = np.asarray(im).astype(int)
+        r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+        total = max(1, r.size)
+        fire = float(((r > 180) & (g < 150) & (b < 110) & (r > g * 1.5)).sum() / total)
+        smoke = float((((abs(r - g) < 22) & (abs(g - b) < 22) & (r > 55) & (r < 205)).sum()) / total)
+        signals = []
+        if fire > 0.03:
+            signals.append("밝은 적·주황 영역 비율이 높음 — 화염 징후 의심")
+        if smoke > 0.30:
+            signals.append("회색 저채도 영역 비율이 높음 — 연기/먼지 징후 의심")
+        return {
+            "heuristic": True,
+            "fireRatio": round(fire, 4),
+            "smokeRatio": round(smoke, 4),
+            "signals": signals,
+            "note": "색상 기반 휴리스틱입니다. 실제 화재 판정은 전용 모델 학습이 필요합니다.",
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"frame decode failed: {exc}")
 
 
 @app.get("/api/data-catalog")
