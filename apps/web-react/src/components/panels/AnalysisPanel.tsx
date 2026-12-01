@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Clock, FileVideo, ScanSearch, Users, UploadCloud } from 'lucide-react';
+import { Activity, BarChart3, Clock, Download, FileVideo, ScanSearch, Users, UploadCloud } from 'lucide-react';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
@@ -32,6 +32,25 @@ export default function AnalysisPanel() {
   const result = useStore((s) => s.result);
   const running = useStore((s) => s.running);
   const video = useStore((s) => s.video);
+
+  const exportSeries = () => {
+    if (!result) return;
+    const rows = [
+      ['t', 'crowd', 'confidence', 'motion'],
+      ...(result.crowdDensity ?? []).map((d, i) => [
+        String(d.t), String(d.value),
+        String(result.confidenceSeries?.[i]?.value ?? ''),
+        String(result.motionSeries?.[i]?.value ?? ''),
+      ]),
+    ];
+    const csv = '\uFEFF' + rows.map((r) => r.join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `visionflow_series_${Date.now()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const s = result?.summary;
   const crowdData = (result?.crowdDensity ?? []).map((d) => ({ t: `${d.t}s`, 인원: d.value }));
@@ -150,7 +169,12 @@ export default function AnalysisPanel() {
           title="시간대별 인구 밀도"
           description="프레임별로 감지된 인물 수를 시간 축에 표시한 그래프입니다. 혼잡이 심한 구간을 찾는 데 사용합니다."
           icon={<BarChart3 size={15} />}
-          right={result ? <span className="chip mono">{result.processedFrames.toLocaleString()} frames</span> : undefined}
+          right={result ? (
+            <>
+              <button className="ghost-btn" style={{ fontSize: 10, padding: '6px 10px' }} onClick={exportSeries}><Download size={12} /> CSV</button>
+              <span className="chip mono">{result.processedFrames.toLocaleString()} frames</span>
+            </>
+          ) : undefined}
         >
           {result ? (
             <div style={{ height: 250, padding: '0 12px 12px' }}>

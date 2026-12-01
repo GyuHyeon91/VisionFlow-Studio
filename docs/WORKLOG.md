@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~115단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~116단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1395,6 +1395,16 @@
 | `main.py` | **[수정]** | `/api/behavior/frame`을 `asyncio.to_thread`로 실행 |
 
 **검증**: 지게차 장면 5시점 — 빈 바닥·그림자 사람 오탐 0건, 차량만 감지. 창고 영상 — 포즈 검증으로 실제 사람 0.6~0.69 감지 유지. `/api/health` 200, 빌드 통과
+
+## 116단계 — 전체 기능 업그레이드
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `realEngine.ts` | **[추가]** | 실제 사고 이벤트에서 상황(Situation)·조치 권고(Action) 생성. 유형별 조치 템플릿(낙상/급정지/충돌/추돌/지게차/근접) — 사고가 없으면 빈 배열 유지 |
+| `Dashboard.tsx` | **[추가]** | 빠른 기능 이동 카드(사고·설명영상·실시간캠·멀티뷰·학습·카탈로그) |
+| `AnalysisPanel.tsx` | **[추가]** | 시계열(혼잡도·신뢰도·움직임) CSV 내보내기 |
+
+**검증**: 빌드 통과, 사고 이벤트 기반 상황·조치가 실제 근거로만 생성됨(가짜 조치 없음)
 
 <!-- CODE_DETAILS_START -->
 
@@ -4457,7 +4467,7 @@ export default MockEngine;
 <summary><code>apps/web-react/src/engine/realEngine.ts</code></summary>
 
 ```ts
-import type { AnalysisResult } from '@/types';
+import type { AnalysisResult, ActionRecommendation } from '@/types';
 import type { AnalysisEngine, AnalysisRequest, RealEngineOptions } from './types';
 
 /**
@@ -4553,6 +4563,40 @@ export class RealEngine implements AnalysisEngine {
           durationSec: Number(b.durationSec ?? 0),
         };
       });
+      // 실제 사고 이벤트에서 상황·조치 권고 생성 (사고가 없으면 빈 배열)
+      const ACTION_TEMPLATES: Record<string, { steps: string[]; owner: string; minutes: number; priority: ActionRecommendation['priority'] }> = {
+        fall: { steps: ['현장 접근 및 부상자 상태 확인', '안전벨트·발판 점검', '구급 요청 및 구역 통제'], owner: '현장 안전관리자', minutes: 10, priority: 'immediate' },
+        sudden_stop: { steps: ['차량·중장비 제동 상태 점검', '작업자 동선 재확인', '위험구역 신호 정비'], owner: '설비 담당자', minutes: 20, priority: 'high' },
+        collision: { steps: ['충돌 지점 안전 확보', '차량·중장비 점검', '목격자 진술 및 CCTV 보존'], owner: '현장 소장', minutes: 30, priority: 'immediate' },
+        rear_end: { steps: ['후방 경보·제동 거리 점검', '차선 이탈 여부 확인', '운전자 안전 교육'], owner: '교통 안전 담당자', minutes: 25, priority: 'high' },
+        forklift_worker: { steps: ['지게차-보행자 동선 분리', '경음기·속도 제한 점검', '보호구 착용 확인'], owner: '물류 안전 담당자', minutes: 15, priority: 'immediate' },
+        proximity: { steps: ['위험구역 출입 통제', '근접 작업자 안전교육', 'ROI 알림 민감도 조정'], owner: '안전관리자', minutes: 15, priority: 'medium' },
+      };
+      const situations: AnalysisResult['situations'] = (raw.situations ?? accidentEvents.map((e, i) => ({
+        id: `situation-${i}`,
+        timestamp: accidents[i]?.timestamp ?? 0,
+        type: e.type,
+        typeKo: e.labelKo ?? e.type,
+        description: (e.evidence ?? []).join(' · '),
+        severity: (e.severity === 'critical' ? 'critical' : 'warning') as AnalysisResult['situations'][number]['severity'],
+        confidence: e.confidence ?? 0,
+        relatedBehaviors: accidents[i]?.relatedBehaviorIds ?? [],
+        persons: [],
+      }))) as AnalysisResult['situations'];
+      const actions: AnalysisResult['actions'] = (raw.actions ?? situations.map((s, i) => {
+        const tpl = ACTION_TEMPLATES[s.type] ?? ACTION_TEMPLATES.proximity;
+        return {
+          id: `action-${i}`,
+          situationId: s.id,
+          priority: tpl.priority,
+          title: `${s.typeKo} 대응`,
+          description: s.description,
+          steps: tpl.steps,
+          owner: tpl.owner,
+          estimatedTimeMin: tpl.minutes,
+          automated: false,
+        };
+      })) as AnalysisResult['actions'];
       const rawSummary = (raw.summary ?? {}) as Partial<AnalysisResult['summary']>;
       const behaviorEventCount = new Set(behaviors.map((b) => `${b.trackId}:${b.labelKo}`)).size;
       const result: AnalysisResult = {
@@ -4567,8 +4611,8 @@ export class RealEngine implements AnalysisEngine {
         ).length,
         detections,
         behaviors,
-        situations: (raw.situations ?? []) as AnalysisResult['situations'],
-        actions: (raw.actions ?? []) as AnalysisResult['actions'],
+        situations,
+        actions,
         accidents,
         videoDescription: (raw.videoDescription ?? {
           summary: '영상 분석 결과를 수신했습니다.',
@@ -10704,6 +10748,23 @@ export default function Dashboard() {
             ) : <NoData label="상황 및 조치" />}
           </div>
         </DataCard>
+
+        <DataCard
+          dataKey="dash-quick-actions"
+          title="빠른 기능 이동"
+          description="자주 사용하는 분석·관제 기능으로 바로 이동합니다."
+          icon={<ArrowRight size={15} />}
+          bodyClassName="card-pad"
+        >
+          <div className="flex gap-2 wrap">
+            <button className="ghost-btn" onClick={() => setTab('accidents')}>사고 인식</button>
+            <button className="ghost-btn" onClick={() => setTab('description')}>설명 영상</button>
+            <button className="ghost-btn" onClick={() => setTab('stream')}>실시간 캠</button>
+            <button className="ghost-btn" onClick={() => setTab('control')}>멀티뷰 관제</button>
+            <button className="ghost-btn" onClick={() => setTab('training')}>모델 학습</button>
+            <button className="ghost-btn" onClick={() => setTab('catalog')}>데이터 카탈로그</button>
+          </div>
+        </DataCard>
       </div>
     </div>
   );
@@ -10716,7 +10777,7 @@ export default function Dashboard() {
 <summary><code>apps/web-react/src/components/panels/AnalysisPanel.tsx</code></summary>
 
 ```tsx
-import { Activity, BarChart3, Clock, FileVideo, ScanSearch, Users, UploadCloud } from 'lucide-react';
+import { Activity, BarChart3, Clock, Download, FileVideo, ScanSearch, Users, UploadCloud } from 'lucide-react';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
@@ -10750,6 +10811,25 @@ export default function AnalysisPanel() {
   const result = useStore((s) => s.result);
   const running = useStore((s) => s.running);
   const video = useStore((s) => s.video);
+
+  const exportSeries = () => {
+    if (!result) return;
+    const rows = [
+      ['t', 'crowd', 'confidence', 'motion'],
+      ...(result.crowdDensity ?? []).map((d, i) => [
+        String(d.t), String(d.value),
+        String(result.confidenceSeries?.[i]?.value ?? ''),
+        String(result.motionSeries?.[i]?.value ?? ''),
+      ]),
+    ];
+    const csv = '\uFEFF' + rows.map((r) => r.join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `visionflow_series_${Date.now()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const s = result?.summary;
   const crowdData = (result?.crowdDensity ?? []).map((d) => ({ t: `${d.t}s`, 인원: d.value }));
@@ -10868,7 +10948,12 @@ export default function AnalysisPanel() {
           title="시간대별 인구 밀도"
           description="프레임별로 감지된 인물 수를 시간 축에 표시한 그래프입니다. 혼잡이 심한 구간을 찾는 데 사용합니다."
           icon={<BarChart3 size={15} />}
-          right={result ? <span className="chip mono">{result.processedFrames.toLocaleString()} frames</span> : undefined}
+          right={result ? (
+            <>
+              <button className="ghost-btn" style={{ fontSize: 10, padding: '6px 10px' }} onClick={exportSeries}><Download size={12} /> CSV</button>
+              <span className="chip mono">{result.processedFrames.toLocaleString()} frames</span>
+            </>
+          ) : undefined}
         >
           {result ? (
             <div style={{ height: 250, padding: '0 12px 12px' }}>

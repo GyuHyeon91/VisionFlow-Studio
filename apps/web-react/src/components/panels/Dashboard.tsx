@@ -193,6 +193,23 @@ export default function Dashboard() {
             ) : <NoData label="상황 및 조치" />}
           </div>
         </DataCard>
+
+        <DataCard
+          dataKey="dash-quick-actions"
+          title="빠른 기능 이동"
+          description="자주 사용하는 분석·관제 기능으로 바로 이동합니다."
+          icon={<ArrowRight size={15} />}
+          bodyClassName="card-pad"
+        >
+          <div className="flex gap-2 wrap">
+            <button className="ghost-btn" onClick={() => setTab('accidents')}>사고 인식</button>
+            <button className="ghost-btn" onClick={() => setTab('description')}>설명 영상</button>
+            <button className="ghost-btn" onClick={() => setTab('stream')}>실시간 캠</button>
+            <button className="ghost-btn" onClick={() => setTab('control')}>멀티뷰 관제</button>
+            <button className="ghost-btn" onClick={() => setTab('training')}>모델 학습</button>
+            <button className="ghost-btn" onClick={() => setTab('catalog')}>데이터 카탈로그</button>
+          </div>
+        </DataCard>
       </div>
     </div>
   );
