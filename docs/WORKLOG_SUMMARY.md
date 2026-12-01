@@ -1,4 +1,4 @@
-# VisionFlow Studio — 단계별 코드 작업 기록 (1~114단계)
+# VisionFlow Studio — 단계별 코드 작업 기록 (1~115단계)
 
 작업 위치: `C:\Users\mbc\Desktop\학생방\박규현\visionflow-studio`
 
@@ -1383,4 +1383,16 @@
 | `app.config.json` | **[수정]** | `detection.personBoost` 기본값 `true → false`. 중장비·야간 장면에서 빈 바닥·기계를 사람(82~87%)으로 잡아 캡션(사람 없음)과 모순되던 문제 제거 |
 
 **검증**: `/api/config`에서 `personBoost=false` 확인. 지게차 장면의 빈 바닥 사람 박스 제거, 실제 사람 감지는 커스텀 모델에만 의존(재현율은 낮아질 수 있음). 옵션에서 ON으로 전환 가능
+
+## 115단계 — 포즈 관절 검증 기반 사람 인식·낙상 판정
+
+| 코드 | 작업 | 내용 |
+|---|---|---|
+| `behavior_recognizer.py` | **[수정]** | 관절 인식 결과에 `bbox` 포함 (검증용); `asyncio.to_thread`로 이벤트 루프 차단 방지 |
+| `yolo_detector.py` | **[추가]** | `_verify_persons_with_pose()` — 사람 박스를 YOLO Pose 관절과 IoU 0.12 이상 매칭, 관절 없는 박스 제거. 포즈가 찾은 사람은 결과에 추가 |
+| `safety.py` | **[추가]** | `poseBehavior == "낙상 발생"`이면 즉시 critical 낙상 이벤트 발행 |
+| `app.config.json` | **[추가]** | `detection.personPoseVerify` (기본 true) + UI 토글 |
+| `main.py` | **[수정]** | `/api/behavior/frame`을 `asyncio.to_thread`로 실행 |
+
+**검증**: 지게차 장면 5시점 — 빈 바닥·그림자 사람 오탐 0건, 차량만 감지. 창고 영상 — 포즈 검증으로 실제 사람 0.6~0.69 감지 유지. `/api/health` 200, 빌드 통과
 

@@ -294,7 +294,8 @@ async def behavior_frame(
         raise HTTPException(status_code=400, detail="empty frame")
     try:
         image = np.array(Image.open(io.BytesIO(data)).convert("RGB"))
-        return {"behaviors": behavior_recognizer.recognize(image, threshold)}
+        behaviors = await asyncio.to_thread(behavior_recognizer.recognize, image, threshold)
+        return {"behaviors": behaviors}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"behavior recognize failed: {exc}")
 
